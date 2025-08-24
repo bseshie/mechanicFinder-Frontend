@@ -161,6 +161,11 @@ const ExploreScreen = () => {
             );
         }
 
+        // Find mechanic's position in the sorted list
+        const mechanicIndex = mechanics.findIndex(m => m.id === mechanic.id);
+        const ranking = mechanicIndex >= 0 ? mechanicIndex + 1 : null;
+        const rankingText = ranking && ranking <= 3 ? `\n🏆 ${ranking === 1 ? '🥇' : ranking === 2 ? '🥈' : '🥉'} ${ranking === 1 ? 'Closest' : ranking === 2 ? '2nd Closest' : '3rd Closest'} mechanic` : '';
+
         const rating = mechanic.rating && mechanic.user_ratings_total 
             ? `\n⭐ Rating: ${mechanic.rating.toFixed(1)}/5 (${mechanic.user_ratings_total} reviews)`
             : '\n⭐ No ratings yet';
@@ -187,56 +192,36 @@ const ExploreScreen = () => {
 
         Alert.alert(
             mechanic.shop_name,
-            `Distance: ${formatDistance(distance)}${rating}${phone}${locationStr}\n\nHow would you like to contact this mechanic?`,
+            `Distance: ${formatDistance(distance)}${rankingText}${rating}${phone}${locationStr}\n\nHow would you like to contact this mechanic?`,
             alertButtons
         );
     };
 
     const handleCallMechanic = async (phoneNumber: string) => {
         try {
-            // Clean the phone number (remove spaces, dashes, etc.)
-            const cleanPhoneNumber = phoneNumber.replace(/[\s\-\(\)]/g, '');
+            // Clean the phone number (remove all non-digit characters except +)
+            let cleanPhoneNumber = phoneNumber.replace(/[^\d+]/g, '');
             
-            // Show confirmation dialog
+            // Create the tel: URL
+            const phoneUrl = `tel:${cleanPhoneNumber}`;
+            
+            // Direct redirect to phone app without confirmation
+            await Linking.openURL(phoneUrl);
+            
+        } catch (error) {
+            console.error('Error making phone call:', error);
             Alert.alert(
-                'Make Phone Call',
-                `Are you sure you want to call ${phoneNumber}?`,
+                'Call Failed',
+                'Unable to make the phone call. Please try calling manually.',
                 [
-                    { text: 'Cancel', style: 'cancel' },
+                    { text: 'OK' },
                     { 
-                        text: 'Call', 
-                        onPress: async () => {
-                            try {
-                                // Check if the device can make phone calls
-                                const canOpen = await Linking.canOpenURL(`tel:${cleanPhoneNumber}`);
-                                
-                                if (canOpen) {
-                                    await Linking.openURL(`tel:${cleanPhoneNumber}`);
-                                } else {
-                                    Alert.alert(
-                                        'Cannot Make Call',
-                                        'Your device cannot make phone calls. Please try calling manually.',
-                                        [{ text: 'OK' }]
-                                    );
-                                }
-                            } catch (error) {
-                                console.error('Error making phone call:', error);
-                                Alert.alert(
-                                    'Call Failed',
-                                    'Unable to make the phone call. Please try again or call manually.',
-                                    [{ text: 'OK' }]
-                                );
-                            }
+                        text: 'Copy Number', 
+                        onPress: () => {
+                            Alert.alert('Phone Number', `Phone number: ${phoneNumber}`);
                         }
                     }
                 ]
-            );
-        } catch (error) {
-            console.error('Error preparing phone call:', error);
-            Alert.alert(
-                'Call Failed',
-                'Unable to prepare the phone call. Please try again.',
-                [{ text: 'OK' }]
             );
         }
     };
