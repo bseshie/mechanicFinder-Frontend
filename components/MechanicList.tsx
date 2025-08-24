@@ -1,7 +1,8 @@
-import { Mechanic } from '@/services/mechanicService';
+import { Mechanic } from '@/types/mechanic';
+import { formatDistance } from '@/utils/distanceCalculation';
 import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
-import { ActivityIndicator, FlatList, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Linking, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
 interface MechanicListProps {
   mechanics: Mechanic[];
@@ -20,11 +21,39 @@ export const MechanicList: React.FC<MechanicListProps> = ({
   onLoadMore,
   onRefresh,
 }) => {
-  const renderMechanic = ({ item }: { item: Mechanic }) => {
-    // Validate distance
+  const handleDirectCall = async (phoneNumber: string) => {
+    try {
+      // Clean the phone number (remove all non-digit characters except +)
+      let cleanPhoneNumber = phoneNumber.replace(/[^\d+]/g, '');
+      
+      // Create the tel: URL and redirect directly
+      const phoneUrl = `tel:${cleanPhoneNumber}`;
+      await Linking.openURL(phoneUrl);
+      
+    } catch (error) {
+      console.error('Error making phone call:', error);
+      Alert.alert('Call Failed', 'Unable to make the phone call. Please try calling manually.');
+    }
+  };
+
+  const renderMechanic = ({ item, index }: { item: Mechanic; index: number }) => {
+    // Validate distance and format it
     const distance = typeof item.distance_km === 'number' && !isNaN(item.distance_km) 
       ? item.distance_km 
       : 0;
+    
+    const formattedDistance = formatDistance(distance);
+    
+    // Show ranking for top 3 closest mechanics
+    const showRanking = index < 3;
+    const getRankingEmoji = (index: number) => {
+      switch (index) {
+        case 0: return '🥇';
+        case 1: return '🥈';
+        case 2: return '🥉';
+        default: return '';
+      }
+    };
 
     return (
       <TouchableOpacity
@@ -33,12 +62,38 @@ export const MechanicList: React.FC<MechanicListProps> = ({
       >
         <View style={styles.mechanicIcon}>
           <Ionicons name="construct" size={24} color="#007AFF" />
+          {showRanking && (
+            <View style={styles.rankingBadge}>
+              <Text style={styles.rankingText}>{getRankingEmoji(index)}</Text>
+            </View>
+          )}
         </View>
         <View style={styles.mechanicInfo}>
           <Text style={styles.shopName}>{item.shop_name || 'Mechanic Shop'}</Text>
-          <Text style={styles.distance}>{distance.toFixed(1)} km away</Text>
+          <View style={styles.mechanicDetails}>
+            <Text style={styles.distance}>📍 {formattedDistance} away</Text>
+            {item.phone_number && (
+              <Text style={styles.phoneNumber}>📞 {item.phone_number}</Text>
+            )}
+            {item.rating && item.user_ratings_total && (
+              <Text style={styles.rating}>⭐ {item.rating.toFixed(1)} ({item.user_ratings_total} reviews)</Text>
+            )}
+          </View>
         </View>
-        <Ionicons name="chevron-forward" size={20} color="#ccc" />
+        <View style={styles.actionButtons}>
+          {item.phone_number && (
+            <TouchableOpacity 
+              style={styles.callButton}
+              onPress={(e) => {
+                e.stopPropagation();
+                handleDirectCall(item.phone_number!);
+              }}
+            >
+              <Ionicons name="call" size={20} color="#007AFF" />
+            </TouchableOpacity>
+          )}
+          <Ionicons name="chevron-forward" size={20} color="#ccc" />
+        </View>
       </TouchableOpacity>
     );
   };
@@ -115,6 +170,24 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     marginRight: 12,
+    position: 'relative',
+  },
+  rankingBadge: {
+    position: 'absolute',
+    top: -5,
+    right: -5,
+    backgroundColor: '#FFD700',
+    borderRadius: 12,
+    width: 24,
+    height: 24,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 2,
+    borderColor: '#fff',
+  },
+  rankingText: {
+    fontSize: 12,
+    fontWeight: 'bold',
   },
   mechanicInfo: {
     flex: 1,
@@ -125,9 +198,30 @@ const styles = StyleSheet.create({
     color: '#333',
     marginBottom: 4,
   },
+  mechanicDetails: {
+    gap: 2,
+  },
   distance: {
     fontSize: 14,
+    color: '#007AFF',
+    fontWeight: '500',
+  },
+  phoneNumber: {
+    fontSize: 14,
     color: '#666',
+  },
+  rating: {
+    fontSize: 14,
+    color: '#FF9500',
+    fontWeight: '500',
+  },
+  actionButtons: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  callButton: {
+    padding: 8,
   },
   footer: {
     padding: 16,

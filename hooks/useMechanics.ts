@@ -1,6 +1,7 @@
 import { mechanicService } from '@/services/mechanicService';
 import { Location } from '@/types/location';
 import { Mechanic, MechanicState } from '@/types/mechanic';
+import { calculateDistance } from '@/utils/distanceCalculation';
 import { useCallback, useState } from 'react';
 
 export interface UseMechanicsReturn {
@@ -30,6 +31,29 @@ export function useMechanics(): UseMechanicsReturn {
     setState(prev => ({ ...prev, ...updates }));
   }, []);
 
+  // Helper function to calculate and sort mechanics by distance
+  const calculateAndSortMechanics = useCallback((mechanics: Mechanic[], userLocation: Location): Mechanic[] => {
+    return mechanics
+      .map(mechanic => {
+        // Calculate distance if not provided by backend
+        let distance = mechanic.distance_km;
+        if (distance === null || distance === undefined || isNaN(distance)) {
+          distance = calculateDistance(
+            userLocation.latitude,
+            userLocation.longitude,
+            mechanic.latitude,
+            mechanic.longitude
+          );
+        }
+        
+        return {
+          ...mechanic,
+          distance_km: distance
+        };
+      })
+      .sort((a, b) => (a.distance_km || 0) - (b.distance_km || 0)); // Sort by distance, closest first
+  }, []);
+
   const fetchMechanics = useCallback(async (location: Location, page: number = 1) => {
     try {
       updateState({ loading: true, error: null });
@@ -47,7 +71,6 @@ export function useMechanics(): UseMechanicsReturn {
         typeof mechanic.longitude === 'number' &&
         !isNaN(mechanic.latitude) && 
         !isNaN(mechanic.longitude)
-        // Removed distance_km validation - will be calculated client-side if missing
       );
 
       console.log('Valid mechanics found:', validMechanics.length, 'out of', response.mechanics.length);
@@ -60,7 +83,10 @@ export function useMechanics(): UseMechanicsReturn {
         console.log('Sample valid mechanic:', JSON.stringify(validMechanics[0], null, 2));
       }
 
-      const newMechanics = page === 1 ? validMechanics : [...state.mechanics, ...validMechanics];
+      // Calculate distances and sort by distance
+      const mechanicsWithDistance = calculateAndSortMechanics(validMechanics, location);
+      
+      const newMechanics = page === 1 ? mechanicsWithDistance : [...state.mechanics, ...mechanicsWithDistance];
       const hasMorePages = response.page < response.total_pages;
 
       updateState({
@@ -78,7 +104,7 @@ export function useMechanics(): UseMechanicsReturn {
       });
       console.error('Error fetching mechanics:', error);
     }
-  }, [state.mechanics, updateState]);
+  }, [state.mechanics, updateState, calculateAndSortMechanics]);
 
   const loadMoreMechanics = useCallback(async () => {
     if (state.currentLocation && state.currentPage < state.totalPages && !state.loading) {

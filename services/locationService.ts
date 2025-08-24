@@ -68,7 +68,7 @@ class LocationService {
                     }
                 } else {
                     this.showPermissionDeniedAlert();
-                    throw new Error('Location permission denied. Please enable location services in your device settings.');
+                throw new Error('Location permission denied. Please enable location services in your device settings.');
                 }
             }
 

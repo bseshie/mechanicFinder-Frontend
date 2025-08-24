@@ -1,3 +1,4 @@
+import { Location } from '@/types/location';
 import { Mechanic } from '@/types/mechanic';
 import { calculateDistance, formatDistance } from '@/utils/distanceCalculation';
 import { Ionicons } from '@expo/vector-icons';
@@ -7,10 +8,7 @@ import { Marker } from 'react-native-maps';
 
 interface MechanicMarkerProps {
   mechanic: Mechanic;
-  userLocation?: {
-    latitude: number;
-    longitude: number;
-  };
+  userLocation: Location | null;
   onPress?: (mechanic: Mechanic) => void;
 }
 
@@ -42,6 +40,8 @@ export const MechanicMarker: React.FC<MechanicMarkerProps> = ({ mechanic, userLo
     );
   }
 
+  const formattedDistance = formatDistance(distance);
+
   // Get rating display
   const rating = mechanic.rating && mechanic.user_ratings_total 
     ? `⭐ ${mechanic.rating.toFixed(1)} (${mechanic.user_ratings_total})`
@@ -54,7 +54,7 @@ export const MechanicMarker: React.FC<MechanicMarkerProps> = ({ mechanic, userLo
         longitude: mechanic.longitude,
       }}
       title={mechanic.shop_name || 'Mechanic'}
-      description={`${formatDistance(distance)} • ${rating}`}
+      description={`${formattedDistance} • ${rating}`}
       onPress={() => onPress?.(mechanic)}
     >
       <View style={styles.markerContainer}>
@@ -63,7 +63,7 @@ export const MechanicMarker: React.FC<MechanicMarkerProps> = ({ mechanic, userLo
         </View>
         <View style={styles.distanceBadge}>
           <Text style={styles.distanceText}>
-            {formatDistance(distance)}
+            {formattedDistance}
           </Text>
         </View>
         {mechanic.rating && (
