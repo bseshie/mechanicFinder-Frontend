@@ -1,5 +1,5 @@
 import { batteryService } from '@/services/batteryService';
-import { BatteryAlert, BatteryData, BatteryHistoryResponse, BatteryPredictionResponse, BatteryState, EnhancedChargingTimeRequest, EnhancedChargingTimeResponse } from '@/types/battery';
+import { BatteryAlert, BatteryData, BatteryHistoryResponse, BatteryPredictionResponse, BatteryState } from '@/types/battery';
 import { useCallback, useEffect, useState } from 'react';
 
 export interface UseBatteryReturn {
@@ -13,7 +13,6 @@ export interface UseBatteryReturn {
   getBatteryHistory: (period?: '24h' | '7d' | '30d') => Promise<void>;
   getBatteryAlerts: () => Promise<void>;
   predictBatteryOptimization: (evModel: string, chargingDuration: number) => Promise<BatteryPredictionResponse | null>;
-  predictEnhancedChargingTime: (requestData: EnhancedChargingTimeRequest) => Promise<EnhancedChargingTimeResponse | null>;
   clearError: () => void;
 }
 
@@ -86,16 +85,6 @@ export const useBattery = (): UseBatteryReturn => {
     }
   }, []);
 
-  const predictEnhancedChargingTime = useCallback(async (requestData: EnhancedChargingTimeRequest): Promise<EnhancedChargingTimeResponse | null> => {
-    try {
-      const prediction = await batteryService.predictEnhancedChargingTime(requestData);
-      return prediction;
-    } catch (error) {
-      console.error('Error predicting enhanced charging time:', error);
-      return null;
-    }
-  }, []);
-
   const clearError = useCallback(() => {
     updateState({ error: null });
   }, [updateState]);
@@ -122,7 +111,6 @@ export const useBattery = (): UseBatteryReturn => {
     getBatteryHistory,
     getBatteryAlerts,
     predictBatteryOptimization,
-    predictEnhancedChargingTime,
     clearError,
   };
 }; 
