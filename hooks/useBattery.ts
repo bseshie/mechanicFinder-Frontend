@@ -1,5 +1,5 @@
 import { batteryService } from '@/services/batteryService';
-import { BatteryAlert, BatteryData, BatteryHistoryResponse, BatteryPredictionResponse, BatteryState } from '@/types/battery';
+import { BatteryAlert, BatteryData, BatteryHistoryResponse, BatteryPredictionResponse, BatteryState, EnhancedChargingTimeRequest, EnhancedChargingTimeResponse } from '@/types/battery';
 import { useCallback, useEffect, useState } from 'react';
 
 export interface UseBatteryReturn {
@@ -13,6 +13,7 @@ export interface UseBatteryReturn {
   getBatteryHistory: (period?: '24h' | '7d' | '30d') => Promise<void>;
   getBatteryAlerts: () => Promise<void>;
   predictBatteryOptimization: (evModel: string, chargingDuration: number) => Promise<BatteryPredictionResponse | null>;
+  predictEnhancedChargingTime: (requestData: EnhancedChargingTimeRequest) => Promise<EnhancedChargingTimeResponse | null>;
   clearError: () => void;
 }
 
@@ -22,7 +23,7 @@ export const useBattery = (): UseBatteryReturn => {
     loading: false,
     error: null,
   });
-  
+
   const [alerts, setAlerts] = useState<BatteryAlert[]>([]);
   const [recommendations, setRecommendations] = useState<string[]>([]);
   const [history, setHistory] = useState<BatteryHistoryResponse | null>(null);
@@ -34,23 +35,23 @@ export const useBattery = (): UseBatteryReturn => {
   const refreshBatteryData = useCallback(async (evModel?: string) => {
     try {
       updateState({ loading: true, error: null });
-      
+
       const batteryData = await batteryService.getBatteryStatus(undefined, evModel);
-      
+
       if (batteryData) {
         const batteryRecommendations = await batteryService.getBatteryRecommendations(batteryData);
         updateState({ batteryData, loading: false });
         setRecommendations(batteryRecommendations);
       } else {
         // No cached data available
-        updateState({ 
-          batteryData: null, 
+        updateState({
+          batteryData: null,
           loading: false,
           error: 'No battery prediction data available. Please register your vehicle and get a prediction first.'
         });
         setRecommendations([]);
       }
-      
+
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Failed to fetch battery data';
       updateState({ error: errorMessage, loading: false });
@@ -85,6 +86,16 @@ export const useBattery = (): UseBatteryReturn => {
     }
   }, []);
 
+  const predictEnhancedChargingTime = useCallback(async (requestData: EnhancedChargingTimeRequest): Promise<EnhancedChargingTimeResponse | null> => {
+    try {
+      const prediction = await batteryService.predictEnhancedChargingTime(requestData);
+      return prediction;
+    } catch (error) {
+      console.error('Error predicting enhanced charging time:', error);
+      return null;
+    }
+  }, []);
+
   const clearError = useCallback(() => {
     updateState({ error: null });
   }, [updateState]);
@@ -111,6 +122,7 @@ export const useBattery = (): UseBatteryReturn => {
     getBatteryHistory,
     getBatteryAlerts,
     predictBatteryOptimization,
+    predictEnhancedChargingTime,
     clearError,
   };
 }; 

@@ -167,9 +167,9 @@ GET /api/mechanicFinder/nearby-mechanics/?lat=5.62&lon=-0.19&limit=10
 ### 3.1 Predict Battery Information
 **Endpoint:** `POST /api/predict/`
 
-**Description:** Predict battery health and charging duration class based on EV model and charging duration.
+**Description:** Predict battery health and charging duration class based on EV model and charging duration. This endpoint supports both basic and enhanced prediction modes.
 
-**Request Body:**
+**Request Body (Basic Mode):**
 ```json
 {
     "EV Model": "Model A",
@@ -177,7 +177,25 @@ GET /api/mechanicFinder/nearby-mechanics/?lat=5.62&lon=-0.19&limit=10
 }
 ```
 
-**Response:**
+**Request Body (Enhanced Mode):**
+```json
+{
+    "EV Model": "Model B",
+    "Charging Duration (min)": 100,
+    "Charging Mode": "Fast",
+    "Battery Type": "Li-ion",
+    "SOC (%)": 14.0,
+    "Battery Temp (°C)": 28.0,
+    "Ambient Temp (°C)": 22.0,
+    "Degradation Rate (%)": 8.0,
+    "Efficiency (%)": 98.5,
+    "Voltage (V)": 400.0,
+    "Current (A)": 50.0,
+    "Charging Cycles": 250
+}
+```
+
+**Response (Basic Mode):**
 ```json
 {
     "EV Model": "Model A",
@@ -188,12 +206,39 @@ GET /api/mechanicFinder/nearby-mechanics/?lat=5.62&lon=-0.19&limit=10
 }
 ```
 
+**Response (Enhanced Mode):**
+```json
+{
+    "EV Model": "Model B",
+    "Charging Duration (min)": 100,
+    "Battery Health": "Good",
+    "Charging Duration Class": "Slow",
+    "Recommendation": "Battery health is good. Slow charging may extend lifespan but monitor time efficiency.",
+    "charging_time_to_100_percent": 90,
+    "current_soc": 14.0,
+    "estimated_charging_time": {
+        "to_80_percent": 45,
+        "to_90_percent": 67,
+        "to_100_percent": 90,
+        "total_time_minutes": 90,
+        "total_time_hours": 1.5
+    },
+    "charging_efficiency": {
+        "current_efficiency": 98.5,
+        "optimal_charging_rate": "Slow",
+        "battery_life_impact": "Minimal"
+    }
+}
+```
+
 **Error Responses:**
 - `400` - Missing required fields ("EV Model" or "Charging Duration (min)")
 - `500` - Prediction error
 
 **Available EV Models:**
 The system supports various EV models from the training dataset. Contact the API provider for the complete list of supported models.
+
+**Note:** The same endpoint handles both basic and enhanced predictions. The API automatically detects the prediction mode based on the request parameters provided. Enhanced mode provides additional charging time estimates and efficiency metrics when comprehensive battery parameters are included.
 
 ---
 
@@ -271,6 +316,24 @@ The system supports various EV models from the training dataset. Contact the API
     "Battery Health": "string",
     "Charging Duration Class": "string",
     "Recommendation": "string"
+}
+```
+
+### Battery Prediction (Unified Endpoint)
+```json
+{
+    "EV Model": "string",
+    "Charging Duration (min)": "integer",
+    "Charging Mode": "Fast|Normal|Slow (Enhanced Mode)",
+    "Battery Type": "Li-ion|NiMH|Lead-acid|Other (Enhanced Mode)",
+    "SOC (%)": "float (Enhanced Mode)",
+    "Battery Temp (°C)": "float (Enhanced Mode)",
+    "Ambient Temp (°C)": "float (Enhanced Mode)",
+    "Degradation Rate (%)": "float (Enhanced Mode)",
+    "Efficiency (%)": "float (Enhanced Mode)",
+    "Voltage (V)": "float (Enhanced Mode)",
+    "Current (A)": "float (Enhanced Mode)",
+    "Charging Cycles": "integer (Enhanced Mode)"
 }
 ```
 
