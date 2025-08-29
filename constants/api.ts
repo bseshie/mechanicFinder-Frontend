@@ -2,7 +2,7 @@
 export const API_CONFIG = {
     SEARCH_RADIUS: 5000, // meters
     SEARCH_DEBOUNCE_DELAY: 500, // milliseconds
-    BACKEND_BASE_URL: "https://b575ea078034.ngrok-free.app",
+    BACKEND_BASE_URL: "https://984cbb3768e2.ngrok-free.app",
     MECHANICS_LIMIT: 10, // Number of mechanics to fetch per request
     MAX_RETRY_ATTEMPTS: 5, // Maximum retry attempts for API calls
 } as const;
@@ -25,4 +25,4 @@ export const HTTP_STATUS = {
     UNAUTHORIZED: 401,
     NOT_FOUND: 404,
     INTERNAL_SERVER_ERROR: 500,
-} as const; 
+} as const;
