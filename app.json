@@ -32,6 +32,7 @@
     },
     "plugins": [
       "expo-router",
+      "expo-location",
       [
         "expo-splash-screen",
         {
@@ -43,7 +44,10 @@
       ]
     ],
     "extra": {
-      "googleMapsApiKey": "$GOOGLE_MAPS_API_KEY"
+      "googleMapsApiKey": "$GOOGLE_MAPS_API_KEY",
+      "eas": {
+        "projectId": "your-project-id"
+      }
     },
     "experiments": {
       "typedRoutes": true
