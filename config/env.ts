@@ -27,11 +27,11 @@ const getEnvVar = (key: string, fallback?: string): string => {
 // Environment configuration
 export const ENV = {
     // Google Maps API
-    GOOGLE_MAPS_API_KEY: getEnvVar('GOOGLE_MAPS_API_KEY'),
+    GOOGLE_MAPS_API_KEY: getEnvVar('GOOGLE_MAPS_API_KEY', 'AIzaSyCKM_cLs6dNLYnGn2aS5B599LGepkQlapM'),
     // Backend API
-    BACKEND_BASE_URL: getEnvVar('BACKEND_BASE_URL'),
+    BACKEND_BASE_URL: getEnvVar('BACKEND_BASE_URL', 'https://vehiclecare.deftpal.com'),
     // App Environment
-    APP_ENV: getEnvVar('APP_ENV'),
+    APP_ENV: getEnvVar('APP_ENV', 'development'),
     // API Configuration
     SEARCH_RADIUS: 5000,
     SEARCH_DEBOUNCE_DELAY: 500,
