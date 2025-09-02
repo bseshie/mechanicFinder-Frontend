@@ -10,17 +10,27 @@ interface MechanicMarkerProps {
   mechanic: Mechanic;
   userLocation: Location | null;
   onPress?: (mechanic: Mechanic) => void;
+  isClosest?: boolean;
+  hasDirections?: boolean;
+  isSelected?: boolean;
 }
 
-export const MechanicMarker: React.FC<MechanicMarkerProps> = ({ mechanic, userLocation, onPress }) => {
+export const MechanicMarker: React.FC<MechanicMarkerProps> = ({
+  mechanic,
+  userLocation,
+  onPress,
+  isClosest = false,
+  hasDirections = false,
+  isSelected = false
+}) => {
   console.log('MechanicMarker - Rendering marker for:', mechanic.shop_name, 'at', mechanic.latitude, mechanic.longitude);
-  
+
   // Validate that mechanic has valid coordinates
-  if (!mechanic || 
-      typeof mechanic.latitude !== 'number' || 
-      typeof mechanic.longitude !== 'number' ||
-      isNaN(mechanic.latitude) || 
-      isNaN(mechanic.longitude)) {
+  if (!mechanic ||
+    typeof mechanic.latitude !== 'number' ||
+    typeof mechanic.longitude !== 'number' ||
+    isNaN(mechanic.latitude) ||
+    isNaN(mechanic.longitude)) {
     console.warn('Invalid mechanic coordinates:', mechanic);
     return null;
   }
@@ -43,7 +53,7 @@ export const MechanicMarker: React.FC<MechanicMarkerProps> = ({ mechanic, userLo
   const formattedDistance = formatDistance(distance);
 
   // Get rating display
-  const rating = mechanic.rating && mechanic.user_ratings_total 
+  const rating = mechanic.rating && mechanic.user_ratings_total
     ? `⭐ ${mechanic.rating.toFixed(1)} (${mechanic.user_ratings_total})`
     : 'No ratings';
 
@@ -58,7 +68,11 @@ export const MechanicMarker: React.FC<MechanicMarkerProps> = ({ mechanic, userLo
       onPress={() => onPress?.(mechanic)}
     >
       <View style={styles.markerContainer}>
-        <View style={styles.iconContainer}>
+        <View style={[
+          styles.iconContainer,
+          isSelected && styles.selectedIconContainer,
+          isClosest && styles.closestIconContainer
+        ]}>
           <Ionicons name="construct" size={22} color="#fff" />
         </View>
         <View style={styles.distanceBadge}>
@@ -66,6 +80,16 @@ export const MechanicMarker: React.FC<MechanicMarkerProps> = ({ mechanic, userLo
             {formattedDistance}
           </Text>
         </View>
+        {isClosest && (
+          <View style={styles.closestBadge}>
+            <Text style={styles.closestText}>🏆</Text>
+          </View>
+        )}
+        {hasDirections && (
+          <View style={styles.directionsBadge}>
+            <Text style={styles.directionsText}>🗺️</Text>
+          </View>
+        )}
         {mechanic.rating && (
           <View style={styles.ratingBadge}>
             <Text style={styles.ratingText}>
@@ -100,6 +124,16 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
     elevation: 6,
   },
+  selectedIconContainer: {
+    backgroundColor: '#4CAF50',
+    borderColor: '#2E7D32',
+    borderWidth: 4,
+  },
+  closestIconContainer: {
+    backgroundColor: '#FFD700',
+    borderColor: '#FFA000',
+    borderWidth: 4,
+  },
   distanceBadge: {
     backgroundColor: '#fff',
     borderRadius: 10,
@@ -120,6 +154,34 @@ const styles = StyleSheet.create({
   distanceText: {
     fontSize: 11,
     color: '#333',
+    fontWeight: '600',
+  },
+  closestBadge: {
+    backgroundColor: '#FFD700',
+    borderRadius: 8,
+    paddingHorizontal: 4,
+    paddingVertical: 2,
+    marginTop: 2,
+    borderWidth: 1,
+    borderColor: '#FFA000',
+  },
+  closestText: {
+    fontSize: 8,
+    color: '#333',
+    fontWeight: '600',
+  },
+  directionsBadge: {
+    backgroundColor: '#2196F3',
+    borderRadius: 8,
+    paddingHorizontal: 4,
+    paddingVertical: 2,
+    marginTop: 2,
+    borderWidth: 1,
+    borderColor: '#1976D2',
+  },
+  directionsText: {
+    fontSize: 8,
+    color: '#fff',
     fontWeight: '600',
   },
   ratingBadge: {

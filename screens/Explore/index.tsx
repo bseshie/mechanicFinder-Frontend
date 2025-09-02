@@ -1,12 +1,13 @@
+import { DirectionPolyline } from '@/components/DirectionRoute';
 import FloatingChatButton from '@/components/FloatingChatButton/FloatingChatButton';
 import { LocationPermissionPrompt } from '@/components/LocationPermissionPrompt';
 import { MechanicList } from '@/components/MechanicList';
 import { MechanicMarker } from '@/components/MechanicMarker';
 import { UserLocationMarker } from '@/components/UserLocationMarker';
 import { Colors } from '@/constants/Colors';
+import { useDirection } from '@/hooks/useDirection';
 import { useLocation } from '@/hooks/useLocation';
 import { useMechanics } from '@/hooks/useMechanics';
-import { calculateDistance, formatDistance } from '@/utils/distanceCalculation';
 import {
     BORDER_RADIUS,
     FONT_SIZES,
@@ -27,34 +28,53 @@ import {
     TouchableOpacity,
     View
 } from 'react-native';
-import MapView from 'react-native-maps';
+import MapView, { PROVIDER_GOOGLE } from 'react-native-maps';
 import AppBar from '../../components/AppBar/AppBar';
 
 const ExploreScreen = () => {
     const router = useRouter();
-    const { 
-        location, 
-        loading: locationLoading, 
-        error: locationError, 
+    const {
+        location,
+        loading: locationLoading,
+        error: locationError,
         permissionStatus,
         showPermissionPrompt,
-        getCurrentLocation, 
+        getCurrentLocation,
         useDefaultLocation,
         requestLocationPermission,
         setShowPermissionPrompt
     } = useLocation();
-    const { 
-        mechanics, 
-        loading: mechanicsLoading, 
-        error: mechanicsError, 
+    const {
+        mechanics,
+        loading: mechanicsLoading,
+        error: mechanicsError,
         hasMorePages,
-        fetchMechanics, 
-        loadMoreMechanics, 
-        refreshMechanics 
+        fetchMechanics,
+        loadMoreMechanics,
+        refreshMechanics
     } = useMechanics();
-    
+
     const [viewMode, setViewMode] = useState<'map' | 'list'>('map');
     const lastFetchedLocation = useRef<string | null>(null);
+    const hasAutoSelected = useRef<boolean>(false);
+
+    const {
+        currentRoute,
+        selectedMechanic,
+        availableDirections,
+        loading: directionsLoading,
+        error: directionsError,
+        getDirectionsToMechanic,
+        getDirectionsToMechanics,
+        selectMechanic,
+        clearDirections,
+        updatePreferences,
+        getPreferences,
+        decodePolyline,
+        getRouteInfo,
+        hasDirectionsForMechanic,
+        getDirectionsForMechanic
+    } = useDirection();
 
     // Get user location on mount
     useEffect(() => {
@@ -83,17 +103,40 @@ const ExploreScreen = () => {
     useEffect(() => {
         if (location && !mechanicsLoading) {
             const locationKey = `${location.latitude.toFixed(6)},${location.longitude.toFixed(6)}`;
-            
+
             // Only fetch if we haven't already fetched for this exact location
             if (lastFetchedLocation.current !== locationKey) {
-            console.log('ExploreScreen - Location available, fetching mechanics:', location);
+                console.log('ExploreScreen - Location available, fetching mechanics:', location);
                 lastFetchedLocation.current = locationKey;
-            fetchMechanics(location);
+                hasAutoSelected.current = false; // Reset auto-selection flag for new search
+                fetchMechanics(location);
             } else {
                 console.log('ExploreScreen - Already fetched mechanics for this location, skipping');
             }
         }
     }, [location, mechanicsLoading]);
+
+    // Get directions to all mechanics when mechanics are loaded
+    useEffect(() => {
+        if (location && mechanics.length > 0 && !directionsLoading) {
+            // Get directions to top 5 mechanics for quick access
+            getDirectionsToMechanics(location, mechanics.slice(0, 5)).then((directions) => {
+                console.log('ExploreScreen - Got directions to', directions.length, 'mechanics');
+
+                // Automatically select the closest mechanic (first in the sorted list)
+                if (directions.length > 0 && !selectedMechanic && !hasAutoSelected.current) {
+                    const closestMechanic = mechanics[0]; // Mechanics are sorted by distance
+                    const closestDirection = directions.find(d => d.mechanic.id === closestMechanic.id);
+
+                    if (closestDirection) {
+                        console.log('ExploreScreen - Auto-selecting closest mechanic:', closestMechanic.shop_name);
+                        selectMechanic(closestMechanic, location);
+                        hasAutoSelected.current = true; // Mark as auto-selected to prevent infinite loop
+                    }
+                }
+            });
+        }
+    }, [location, mechanics, directionsLoading, getDirectionsToMechanics, selectedMechanic]);
 
     // Handle location errors
     useEffect(() => {
@@ -111,12 +154,12 @@ const ExploreScreen = () => {
     useEffect(() => {
         if (mechanicsError) {
             // Show a more user-friendly message for "no mechanics found"
-            const isNoMechanicsError = mechanicsError.toLowerCase().includes('no mechanics') || 
-                                     mechanicsError.toLowerCase().includes('could not be found');
-            
+            const isNoMechanicsError = mechanicsError.toLowerCase().includes('no mechanics') ||
+                mechanicsError.toLowerCase().includes('could not be found');
+
             if (isNoMechanicsError) {
                 Alert.alert(
-                    'No Mechanics Found', 
+                    'No Mechanics Found',
                     'We couldn\'t find any mechanics in your area at the moment. This might be because:\n\n• There are no registered mechanics nearby\n• Your location is in a remote area\n• Temporary service issues\n\nPlease try again later or consider expanding your search area.',
                     [
                         { text: 'OK', style: 'default' },
@@ -137,7 +180,7 @@ const ExploreScreen = () => {
             // If location fails, use default location as fallback
             useDefaultLocation();
             Alert.alert(
-                'Location Error', 
+                'Location Error',
                 'Failed to get your current location. Using default location instead.',
                 [
                     { text: 'OK', style: 'default' },
@@ -147,67 +190,104 @@ const ExploreScreen = () => {
         }
     };
 
-    const handleMechanicPress = (mechanic: any) => {
-        // Calculate distance if not provided by backend
-        let distance = 0;
-        if (mechanic.distance_km !== null && typeof mechanic.distance_km === 'number') {
-            distance = mechanic.distance_km;
-        } else if (location) {
-            distance = calculateDistance(
-                location.latitude,
-                location.longitude,
-                mechanic.latitude,
-                mechanic.longitude
-            );
+    const handleClearDirections = () => {
+        console.log('ExploreScreen - Clearing directions manually');
+        clearDirections();
+        hasAutoSelected.current = false; // Reset auto-selection flag
+    };
+
+    const handleDirectionModeChange = async (mode: 'driving' | 'walking') => {
+        console.log('ExploreScreen - Changing direction mode to:', mode);
+        updatePreferences({ mode });
+
+        // If we have a selected mechanic and location, get new directions with the new mode
+        if (selectedMechanic && location) {
+            await getDirectionsToMechanic(location, selectedMechanic);
+        }
+    };
+
+    const handleMechanicPress = async (mechanic: any) => {
+        console.log('ExploreScreen - Mechanic pressed:', mechanic.shop_name);
+
+        if (!location) {
+            Alert.alert('Location Required', 'Please enable location services to get directions.');
+            return;
         }
 
-        // Find mechanic's position in the sorted list
-        const mechanicIndex = mechanics.findIndex(m => m.id === mechanic.id);
-        const ranking = mechanicIndex >= 0 ? mechanicIndex + 1 : null;
-        const rankingText = ranking && ranking <= 3 ? `\n🏆 ${ranking === 1 ? '🥇' : ranking === 2 ? '🥈' : '🥉'} ${ranking === 1 ? 'Closest' : ranking === 2 ? '2nd Closest' : '3rd Closest'} mechanic` : '';
+        try {
+            // Check if we already have directions for this mechanic
+            const existingDirection = availableDirections.find(d => d.mechanic.id === mechanic.id);
 
-        const rating = mechanic.rating && mechanic.user_ratings_total 
-            ? `\n⭐ Rating: ${mechanic.rating.toFixed(1)}/5 (${mechanic.user_ratings_total} reviews)`
-            : '\n⭐ No ratings yet';
-        
-        const phone = mechanic.phone_number ? `\n📞 ${mechanic.phone_number}` : '';
-        const locationStr = mechanic.location ? `\n📍 ${mechanic.location}` : '';
+            if (existingDirection) {
+                // Use existing directions - faster switching
+                console.log('ExploreScreen - Using cached directions for:', mechanic.shop_name);
+                selectMechanic(mechanic, location);
 
-        // Prepare alert buttons based on whether phone number is available
-        const alertButtons: any[] = [
-            { text: 'Cancel', style: 'cancel' }
-        ];
+                // Show quick switch alert
+                const alertButtons: any[] = [
+                    { text: 'OK' },
+                    { text: '💬 Chat', onPress: () => router.push('/chat') }
+                ];
 
-        if (mechanic.phone_number) {
-            alertButtons.push({
-                text: '📞 Call',
-                onPress: () => handleCallMechanic(mechanic.phone_number!)
-            });
+                if (mechanic.phone_number) {
+                    alertButtons.push({
+                        text: '📞 Call',
+                        onPress: () => handleCallMechanic(mechanic.phone_number!)
+                    });
+                }
+
+                Alert.alert(
+                    'Directions Updated',
+                    `Switched to ${mechanic.shop_name}\n\nDistance: ${existingDirection.distanceText}\nDuration: ${existingDirection.durationText}`,
+                    alertButtons
+                );
+            } else {
+                // Get fresh directions for this mechanic
+                console.log('ExploreScreen - Getting fresh directions for:', mechanic.shop_name);
+                const mechanicDirection = await getDirectionsToMechanic(location, mechanic);
+
+                if (mechanicDirection) {
+                    selectMechanic(mechanic, location);
+
+                    // Show success alert with options
+                    const alertButtons: any[] = [
+                        { text: 'OK' },
+                        { text: '💬 Chat', onPress: () => router.push('/chat') }
+                    ];
+
+                    if (mechanic.phone_number) {
+                        alertButtons.push({
+                            text: '📞 Call',
+                            onPress: () => handleCallMechanic(mechanic.phone_number!)
+                        });
+                    }
+
+                    Alert.alert(
+                        'Directions Ready',
+                        `Route to ${mechanic.shop_name} has been calculated.\n\nDistance: ${mechanicDirection.distanceText}\nDuration: ${mechanicDirection.durationText}`,
+                        alertButtons
+                    );
+                } else {
+                    Alert.alert('Directions Error', 'Unable to calculate route to this mechanic. Please try again.');
+                }
+            }
+        } catch (error) {
+            console.error('Error getting directions:', error);
+            Alert.alert('Directions Error', 'Failed to get directions. Please try again.');
         }
-
-        alertButtons.push({
-            text: '💬 Chat',
-            onPress: () => router.push('/chat')
-        });
-
-        Alert.alert(
-            mechanic.shop_name,
-            `Distance: ${formatDistance(distance)}${rankingText}${rating}${phone}${locationStr}\n\nHow would you like to contact this mechanic?`,
-            alertButtons
-        );
     };
 
     const handleCallMechanic = async (phoneNumber: string) => {
         try {
             // Clean the phone number (remove all non-digit characters except +)
             let cleanPhoneNumber = phoneNumber.replace(/[^\d+]/g, '');
-            
+
             // Create the tel: URL
             const phoneUrl = `tel:${cleanPhoneNumber}`;
-            
+
             // Direct redirect to phone app without confirmation
             await Linking.openURL(phoneUrl);
-            
+
         } catch (error) {
             console.error('Error making phone call:', error);
             Alert.alert(
@@ -215,8 +295,8 @@ const ExploreScreen = () => {
                 'Unable to make the phone call. Please try calling manually.',
                 [
                     { text: 'OK' },
-                    { 
-                        text: 'Copy Number', 
+                    {
+                        text: 'Copy Number',
                         onPress: () => {
                             Alert.alert('Phone Number', `Phone number: ${phoneNumber}`);
                         }
@@ -232,12 +312,12 @@ const ExploreScreen = () => {
     return (
         <SafeAreaView style={styles.container}>
             <AppBar title="Explore" />
-            
+
             {location ? (
                 <>
                     {/* View Mode Toggle */}
                     <View style={styles.viewToggleContainer}>
-                        <TouchableOpacity 
+                        <TouchableOpacity
                             style={[styles.viewToggleButton, viewMode === 'map' && styles.viewToggleActive]}
                             onPress={() => setViewMode('map')}
                         >
@@ -245,7 +325,7 @@ const ExploreScreen = () => {
                                 Map
                             </Text>
                         </TouchableOpacity>
-                        <TouchableOpacity 
+                        <TouchableOpacity
                             style={[styles.viewToggleButton, viewMode === 'list' && styles.viewToggleActive]}
                             onPress={() => setViewMode('list')}
                         >
@@ -257,36 +337,60 @@ const ExploreScreen = () => {
 
                     {viewMode === 'map' ? (
                         <View style={styles.mapContainer}>
-                            <MapView 
-                                style={styles.map} 
+                            <MapView
+                                style={styles.map}
+                                provider={PROVIDER_GOOGLE}
                                 region={location}
+                                showsUserLocation={true}
+                                showsMyLocationButton={true}
+                                showsCompass={true}
+                                showsScale={true}
+                                loadingEnabled={true}
+                                loadingIndicatorColor={Colors.light.PRIMARY}
+                                loadingBackgroundColor={Colors.light.BACKGROUND}
+                                mapType="standard"
                                 onRegionChangeComplete={(region) => {
                                     console.log('ExploreScreen - Map region changed:', region);
+                                }}
+                                onMapReady={() => {
+                                    console.log('ExploreScreen - Google Maps loaded');
                                 }}
                             >
                                 {/* User location marker with custom styling */}
                                 <UserLocationMarker coordinate={location} />
-                                
+
                                 {/* Mechanic markers - filter out invalid coordinates */}
                                 {(() => {
-                                    const validMechanics = mechanics.filter(mechanic => 
-                                        mechanic && 
-                                        typeof mechanic.latitude === 'number' && 
+                                    const validMechanics = mechanics.filter(mechanic =>
+                                        mechanic &&
+                                        typeof mechanic.latitude === 'number' &&
                                         typeof mechanic.longitude === 'number' &&
-                                        !isNaN(mechanic.latitude) && 
+                                        !isNaN(mechanic.latitude) &&
                                         !isNaN(mechanic.longitude)
                                     );
                                     console.log(`ExploreScreen - Rendering ${validMechanics.length} mechanic markers on map`);
-                                    
-                                    return validMechanics.map((mechanic, index) => (
-                                        <MechanicMarker
-                                            key={`mechanic-${mechanic.id || `${mechanic.latitude}-${mechanic.longitude}-${index}`}`}
-                                            mechanic={mechanic}
-                                            userLocation={location}
-                                            onPress={handleMechanicPress}
-                                        />
-                                    ));
+
+                                    return validMechanics.map((mechanic, index) => {
+                                        const isClosest = index === 0; // First mechanic is closest (sorted by distance)
+                                        const hasDirections = availableDirections.some(d => d.mechanic.id === mechanic.id);
+                                        const isSelected = selectedMechanic?.id === mechanic.id;
+
+                                        return (
+                                            <MechanicMarker
+                                                key={`mechanic-${mechanic.id || `${mechanic.latitude}-${mechanic.longitude}-${index}`}`}
+                                                mechanic={mechanic}
+                                                userLocation={location}
+                                                onPress={handleMechanicPress}
+                                                isClosest={isClosest}
+                                                hasDirections={hasDirections}
+                                                isSelected={isSelected}
+                                            />
+                                        );
+                                    });
                                 })()}
+
+                                {/* Direction Route Polyline */}
+                                <DirectionPolyline route={currentRoute} />
                             </MapView>
 
                             {/* Location Info Panel - On top of map */}
@@ -306,6 +410,44 @@ const ExploreScreen = () => {
                                     </Text>
                                 </View>
                             </View>
+
+                            {/* Direction Mode Selector */}
+                            <View style={styles.directionModePanel}>
+                                <Text style={styles.directionModeTitle}>Route Mode</Text>
+                                <View style={styles.directionModeButtons}>
+                                    <TouchableOpacity
+                                        style={[
+                                            styles.directionModeButton,
+                                            getPreferences().mode === 'driving' && styles.directionModeButtonActive
+                                        ]}
+                                        onPress={() => handleDirectionModeChange('driving')}
+                                    >
+                                        <Text style={[
+                                            styles.directionModeButtonText,
+                                            getPreferences().mode === 'driving' && styles.directionModeButtonTextActive
+                                        ]}>
+                                            🚗 Driving
+                                        </Text>
+                                    </TouchableOpacity>
+                                    <TouchableOpacity
+                                        style={[
+                                            styles.directionModeButton,
+                                            getPreferences().mode === 'walking' && styles.directionModeButtonActive
+                                        ]}
+                                        onPress={() => handleDirectionModeChange('walking')}
+                                    >
+                                        <Text style={[
+                                            styles.directionModeButtonText,
+                                            getPreferences().mode === 'walking' && styles.directionModeButtonTextActive
+                                        ]}>
+                                            🚶 Walking
+                                        </Text>
+                                    </TouchableOpacity>
+                                </View>
+                            </View>
+
+
+
                         </View>
                     ) : (
                         <MechanicList
@@ -317,7 +459,7 @@ const ExploreScreen = () => {
                             onRefresh={refreshMechanics}
                         />
                     )}
-                    
+
                     {/* Show location error banner if there's an error but we have a fallback location */}
                     {locationError && (
                         <View style={styles.errorBanner}>
@@ -346,8 +488,8 @@ const ExploreScreen = () => {
                             <Text style={styles.noMechanicsText}>
                                 We couldn't find any registered mechanics in your area.
                             </Text>
-                            <TouchableOpacity 
-                                onPress={() => location && fetchMechanics(location)} 
+                            <TouchableOpacity
+                                onPress={() => location && fetchMechanics(location)}
                                 style={styles.retryMechanicsButton}
                             >
                                 <Text style={styles.retryMechanicsText}>Search Again</Text>
@@ -367,11 +509,11 @@ const ExploreScreen = () => {
                         </TouchableOpacity>
                     )}
                     {!isLoading && (
-                        <TouchableOpacity 
+                        <TouchableOpacity
                             onPress={() => {
                                 console.log('Manual location request triggered');
                                 handleRetryLocation();
-                            }} 
+                            }}
                             style={[styles.retryButton, { marginTop: SPACING.M }]}
                         >
                             <Text style={styles.retryText}>Get Location</Text>
@@ -472,42 +614,7 @@ const styles = StyleSheet.create({
         elevation: 3,
         zIndex: 5,
     },
-    locationIcon: {
-        width: isSmallScreen ? 28 : 32,
-        height: isSmallScreen ? 28 : 32,
-        borderRadius: isSmallScreen ? 14 : 16,
-        backgroundColor: '#007AFF',
-        justifyContent: 'center',
-        alignItems: 'center',
-        marginRight: SPACING.M,
-    },
-    locationIconText: {
-        fontSize: isSmallScreen ? 14 : 16,
-    },
-    locationDetails: {
-        flex: 1,
-    },
-    locationTitle: {
-        fontSize: FONT_SIZES.M,
-        fontWeight: '600',
-        color: '#333',
-        marginBottom: SPACING.XS,
-    },
-    locationCoords: {
-        fontSize: FONT_SIZES.S,
-        color: '#666',
-    },
-    mechanicsCount: {
-        backgroundColor: '#f0f8ff',
-        paddingHorizontal: SPACING.S,
-        paddingVertical: SPACING.XS,
-        borderRadius: BORDER_RADIUS.M,
-    },
-    mechanicsCountText: {
-        fontSize: FONT_SIZES.S,
-        color: '#007AFF',
-        fontWeight: '500',
-    },
+
     errorBanner: {
         position: 'absolute',
         top: 100,
@@ -626,4 +733,91 @@ const styles = StyleSheet.create({
         elevation: 3,
         zIndex: 5,
     },
-});
+    locationIcon: {
+        width: isSmallScreen ? 28 : 32,
+        height: isSmallScreen ? 28 : 32,
+        borderRadius: isSmallScreen ? 14 : 16,
+        backgroundColor: '#007AFF',
+        justifyContent: 'center',
+        alignItems: 'center',
+        marginRight: SPACING.M,
+    },
+    locationIconText: {
+        fontSize: isSmallScreen ? 14 : 16,
+    },
+    locationDetails: {
+        flex: 1,
+    },
+    locationTitle: {
+        fontSize: FONT_SIZES.M,
+        fontWeight: '600',
+        color: '#333',
+        marginBottom: SPACING.XS,
+    },
+    locationCoords: {
+        fontSize: FONT_SIZES.S,
+        color: '#666',
+    },
+    mechanicsCount: {
+        backgroundColor: '#f0f8ff',
+        paddingHorizontal: SPACING.S,
+        paddingVertical: SPACING.XS,
+        borderRadius: BORDER_RADIUS.M,
+    },
+    mechanicsCountText: {
+        fontSize: FONT_SIZES.S,
+        color: '#007AFF',
+        fontWeight: '500',
+    },
+    directionModePanel: {
+        position: 'absolute',
+        top: SPACING.L + 80, // Below location panel
+        left: SPACING.L,
+        right: SPACING.L,
+        backgroundColor: 'rgba(255, 255, 255, 0.9)',
+        borderRadius: BORDER_RADIUS.L,
+        padding: SPACING.M,
+        shadowColor: '#000',
+        shadowOffset: {
+            width: 0,
+            height: 2,
+        },
+        shadowOpacity: 0.1,
+        shadowRadius: 4,
+        elevation: 3,
+        zIndex: 5,
+    },
+    directionModeTitle: {
+        fontSize: FONT_SIZES.S,
+        fontWeight: '600',
+        color: '#333',
+        marginBottom: SPACING.S,
+        textAlign: 'center',
+    },
+    directionModeButtons: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        gap: SPACING.S,
+    },
+    directionModeButton: {
+        flex: 1,
+        backgroundColor: '#f0f0f0',
+        paddingVertical: SPACING.S,
+        paddingHorizontal: SPACING.M,
+        borderRadius: BORDER_RADIUS.M,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    directionModeButtonActive: {
+        backgroundColor: '#007AFF',
+    },
+    directionModeButtonText: {
+        fontSize: FONT_SIZES.S,
+        color: '#666',
+        fontWeight: '500',
+    },
+    directionModeButtonTextActive: {
+        color: '#fff',
+    },
+
+})

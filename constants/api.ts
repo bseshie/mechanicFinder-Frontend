@@ -1,10 +1,18 @@
 // API Configuration
+import { ENV } from '../config/env';
+
 export const API_CONFIG = {
-    SEARCH_RADIUS: 5000, // meters
-    SEARCH_DEBOUNCE_DELAY: 500, // milliseconds
-    BACKEND_BASE_URL: "https://vehiclecare.deftpal.com",
-    MECHANICS_LIMIT: 10, // Number of mechanics to fetch per request
-    MAX_RETRY_ATTEMPTS: 5, // Maximum retry attempts for API calls
+    SEARCH_RADIUS: ENV.SEARCH_RADIUS, // meters
+    SEARCH_DEBOUNCE_DELAY: ENV.SEARCH_DEBOUNCE_DELAY, // milliseconds
+    BACKEND_BASE_URL: ENV.BACKEND_BASE_URL,
+    MECHANICS_LIMIT: ENV.MECHANICS_LIMIT, // Number of mechanics to fetch per request
+    MAX_RETRY_ATTEMPTS: ENV.MAX_RETRY_ATTEMPTS, // Maximum retry attempts for API calls
+} as const;
+
+// Google Maps API Configuration
+export const GOOGLE_MAPS_CONFIG = {
+    API_KEY: ENV.GOOGLE_MAPS_API_KEY,
+    DIRECTIONS_API_BASE_URL: "https://maps.googleapis.com/maps/api/directions/json",
 } as const;
 
 // API Endpoints
