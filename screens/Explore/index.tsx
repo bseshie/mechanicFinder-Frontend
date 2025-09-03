@@ -226,7 +226,7 @@ const ExploreScreen = () => {
                 // Show quick switch alert
                 const alertButtons: any[] = [
                     { text: 'OK' },
-                    { text: '💬 Chat', onPress: () => router.push('/chat') }
+                    { text: '💬 SMS', onPress: () => handleSendSMS(mechanic.phone_number!) }
                 ];
 
                 if (mechanic.phone_number) {
@@ -237,8 +237,8 @@ const ExploreScreen = () => {
                 }
 
                 Alert.alert(
-                    'Directions Updated',
-                    `Switched to ${mechanic.shop_name}\n\nDistance: ${existingDirection.distanceText}\nDuration: ${existingDirection.durationText}`,
+                    'Route Updated',
+                    `You're now navigating to ${mechanic.shop_name}\n\nIt's ${existingDirection.distanceText} away\nEstimated travel time: ${existingDirection.durationText}`,
                     alertButtons
                 );
             } else {
@@ -252,7 +252,7 @@ const ExploreScreen = () => {
                     // Show success alert with options
                     const alertButtons: any[] = [
                         { text: 'OK' },
-                        { text: '💬 Chat', onPress: () => router.push('/chat') }
+                        { text: '💬 SMS', onPress: () => handleSendSMS(mechanic.phone_number!) }
                     ];
 
                     if (mechanic.phone_number) {
@@ -263,17 +263,17 @@ const ExploreScreen = () => {
                     }
 
                     Alert.alert(
-                        'Directions Ready',
-                        `Route to ${mechanic.shop_name} has been calculated.\n\nDistance: ${mechanicDirection.distanceText}\nDuration: ${mechanicDirection.durationText}`,
+                        'Route Found',
+                        `Great! Here's your route to ${mechanic.shop_name}\n\nIt's ${mechanicDirection.distanceText} away\nEstimated travel time: ${mechanicDirection.durationText}`,
                         alertButtons
                     );
                 } else {
-                    Alert.alert('Directions Error', 'Unable to calculate route to this mechanic. Please try again.');
+                    Alert.alert('Route Not Found', 'Sorry, we couldn\'t find a route to this mechanic. Please try again or select a different mechanic.');
                 }
             }
         } catch (error) {
             console.error('Error getting directions:', error);
-            Alert.alert('Directions Error', 'Failed to get directions. Please try again.');
+            Alert.alert('Navigation Error', 'Something went wrong while finding your route. Please check your internet connection and try again.');
         }
     };
 
@@ -292,13 +292,42 @@ const ExploreScreen = () => {
             console.error('Error making phone call:', error);
             Alert.alert(
                 'Call Failed',
-                'Unable to make the phone call. Please try calling manually.',
+                'We couldn\'t open your phone app. You can call this mechanic manually.',
                 [
                     { text: 'OK' },
                     {
                         text: 'Copy Number',
                         onPress: () => {
-                            Alert.alert('Phone Number', `Phone number: ${phoneNumber}`);
+                            Alert.alert('Phone Number', `Here\'s the number: ${phoneNumber}`);
+                        }
+                    }
+                ]
+            );
+        }
+    };
+
+    const handleSendSMS = async (phoneNumber: string) => {
+        try {
+            // Clean the phone number (remove all non-digit characters except +)
+            let cleanPhoneNumber = phoneNumber.replace(/[^\d+]/g, '');
+
+            // Create the sms: URL
+            const smsUrl = `sms:${cleanPhoneNumber}`;
+
+            // Direct redirect to SMS app without confirmation
+            await Linking.openURL(smsUrl);
+
+        } catch (error) {
+            console.error('Error opening SMS app:', error);
+            Alert.alert(
+                'SMS Failed',
+                'We couldn\'t open your messaging app. You can send a text message manually.',
+                [
+                    { text: 'OK' },
+                    {
+                        text: 'Copy Number',
+                        onPress: () => {
+                            Alert.alert('Phone Number', `Here\'s the number: ${phoneNumber}`);
                         }
                     }
                 ]
