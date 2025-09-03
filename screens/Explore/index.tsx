@@ -3,7 +3,7 @@ import FloatingChatButton from '@/components/FloatingChatButton/FloatingChatButt
 import { LocationPermissionPrompt } from '@/components/LocationPermissionPrompt';
 import { MechanicList } from '@/components/MechanicList';
 import { MechanicMarker } from '@/components/MechanicMarker';
-import { UserLocationMarker } from '@/components/UserLocationMarker';
+import { StaticUserLocationMarker } from '@/components/StaticUserLocationMarker';
 import { Colors } from '@/constants/Colors';
 import { useDirection } from '@/hooks/useDirection';
 import { useLocation } from '@/hooks/useLocation';
@@ -356,8 +356,8 @@ const ExploreScreen = () => {
                                     console.log('ExploreScreen - Google Maps loaded');
                                 }}
                             >
-                                {/* User location marker with custom styling */}
-                                <UserLocationMarker coordinate={location} />
+                                {/* User location marker with static styling */}
+                                <StaticUserLocationMarker coordinate={location} />
 
                                 {/* Mechanic markers - filter out invalid coordinates */}
                                 {(() => {
