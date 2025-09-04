@@ -1,7 +1,7 @@
 // Direction hook for managing directions state and API calls
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { DirectionService } from '../services/directionService';
-import { DirectionPreferences, MechanicDirection, DirectionRoute } from '../types/direction';
+import { DirectionPreferences, DirectionRoute, MechanicDirection } from '../types/direction';
 import { Location } from '../types/location';
 import { Mechanic } from '../types/mechanic';
 
@@ -24,11 +24,11 @@ export const useDirection = () => {
     ): Promise<MechanicDirection | null> => {
         setLoading(true);
         setError(null);
-        
+
         try {
             console.log('useDirection - Getting directions to mechanic:', mechanic.shop_name);
             const direction = await DirectionService.getDirectionsToMechanic(origin, mechanic, preferences);
-            
+
             if (direction) {
                 setCurrentRoute(direction.route);
                 setSelectedMechanic(mechanic);
@@ -36,7 +36,7 @@ export const useDirection = () => {
             } else {
                 setError('Unable to get directions to this mechanic');
             }
-            
+
             return direction;
         } catch (err) {
             const errorMessage = err instanceof Error ? err.message : 'Failed to get directions';
@@ -58,19 +58,19 @@ export const useDirection = () => {
     ): Promise<MechanicDirection[]> => {
         setLoading(true);
         setError(null);
-        
+
         try {
             console.log('useDirection - Getting directions to multiple mechanics');
             const directions = await DirectionService.getDirectionsToMechanics(
-                origin, 
-                mechanics, 
-                preferences, 
+                origin,
+                mechanics,
+                preferences,
                 maxMechanics
             );
-            
+
             setAvailableDirections(directions);
             console.log('useDirection - Got directions to', directions.length, 'mechanics');
-            
+
             return directions;
         } catch (err) {
             const errorMessage = err instanceof Error ? err.message : 'Failed to get directions';
@@ -87,7 +87,7 @@ export const useDirection = () => {
      */
     const selectMechanic = useCallback(async (mechanic: Mechanic, origin: Location) => {
         console.log('useDirection - Selecting mechanic:', mechanic.shop_name);
-        
+
         const direction = await getDirectionsToMechanic(origin, mechanic);
         if (direction) {
             setSelectedMechanic(mechanic);
@@ -172,7 +172,7 @@ export const useDirection = () => {
         loading,
         error,
         preferences,
-        
+
         // Actions
         getDirectionsToMechanic,
         getDirectionsToMechanics,
@@ -180,11 +180,15 @@ export const useDirection = () => {
         clearDirections,
         updatePreferences,
         getPreferences,
-        
+
         // Utilities
         decodePolyline,
         getRouteInfo,
         hasDirectionsForMechanic,
-        getDirectionsForMechanic
+        getDirectionsForMechanic,
+
+        // Setters for direct state manipulation (used to prevent infinite loops)
+        setCurrentRoute,
+        setSelectedMechanic
     };
 };

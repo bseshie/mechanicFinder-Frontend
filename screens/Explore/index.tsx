@@ -1,4 +1,4 @@
-import { DirectionPolyline } from '@/components/DirectionRoute';
+import { DirectionPolyline, getRoutePolylineCoordinates } from '@/components/DirectionRoute';
 import FloatingChatButton from '@/components/FloatingChatButton/FloatingChatButton';
 import { LocationPermissionPrompt } from '@/components/LocationPermissionPrompt';
 import { MechanicList } from '@/components/MechanicList';
@@ -17,12 +17,16 @@ import {
     isSmallScreen
 } from '@/utils/responsive';
 import { useRouter } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
+    Animated,
+    Dimensions,
     Linking,
+    Modal,
     SafeAreaView,
+    ScrollView,
     StyleSheet,
     Text,
     TouchableOpacity,
@@ -33,6 +37,8 @@ import AppBar from '../../components/AppBar/AppBar';
 
 const ExploreScreen = () => {
     const router = useRouter();
+    const mapRef = useRef<MapView>(null);
+
     const {
         location,
         loading: locationLoading,
@@ -55,8 +61,13 @@ const ExploreScreen = () => {
     } = useMechanics();
 
     const [viewMode, setViewMode] = useState<'map' | 'list'>('map');
+    const [showRouteModal, setShowRouteModal] = useState(false);
+    const [showDestinationPicker, setShowDestinationPicker] = useState(false);
+    const [showNavigationGuide, setShowNavigationGuide] = useState(false);
+    const [currentStepIndex, setCurrentStepIndex] = useState(0);
+    const [userProgress, setUserProgress] = useState(0); // 0-100 percentage
     const lastFetchedLocation = useRef<string | null>(null);
-    const hasAutoSelected = useRef<boolean>(false);
+    const slideAnim = useRef(new Animated.Value(0)).current;
 
     const {
         currentRoute,
@@ -73,7 +84,9 @@ const ExploreScreen = () => {
         decodePolyline,
         getRouteInfo,
         hasDirectionsForMechanic,
-        getDirectionsForMechanic
+        getDirectionsForMechanic,
+        setCurrentRoute,
+        setSelectedMechanic
     } = useDirection();
 
     // Get user location on mount
@@ -108,7 +121,6 @@ const ExploreScreen = () => {
             if (lastFetchedLocation.current !== locationKey) {
                 console.log('ExploreScreen - Location available, fetching mechanics:', location);
                 lastFetchedLocation.current = locationKey;
-                hasAutoSelected.current = false; // Reset auto-selection flag for new search
                 fetchMechanics(location);
             } else {
                 console.log('ExploreScreen - Already fetched mechanics for this location, skipping');
@@ -116,27 +128,7 @@ const ExploreScreen = () => {
         }
     }, [location, mechanicsLoading]);
 
-    // Get directions to all mechanics when mechanics are loaded
-    useEffect(() => {
-        if (location && mechanics.length > 0 && !directionsLoading) {
-            // Get directions to top 5 mechanics for quick access
-            getDirectionsToMechanics(location, mechanics.slice(0, 5)).then((directions) => {
-                console.log('ExploreScreen - Got directions to', directions.length, 'mechanics');
-
-                // Automatically select the closest mechanic (first in the sorted list)
-                if (directions.length > 0 && !selectedMechanic && !hasAutoSelected.current) {
-                    const closestMechanic = mechanics[0]; // Mechanics are sorted by distance
-                    const closestDirection = directions.find(d => d.mechanic.id === closestMechanic.id);
-
-                    if (closestDirection) {
-                        console.log('ExploreScreen - Auto-selecting closest mechanic:', closestMechanic.shop_name);
-                        selectMechanic(closestMechanic, location);
-                        hasAutoSelected.current = true; // Mark as auto-selected to prevent infinite loop
-                    }
-                }
-            });
-        }
-    }, [location, mechanics, directionsLoading, getDirectionsToMechanics, selectedMechanic]);
+    // Remove automatic direction fetching - only get directions when mechanic is tapped
 
     // Handle location errors
     useEffect(() => {
@@ -193,7 +185,6 @@ const ExploreScreen = () => {
     const handleClearDirections = () => {
         console.log('ExploreScreen - Clearing directions manually');
         clearDirections();
-        hasAutoSelected.current = false; // Reset auto-selection flag
     };
 
     const handleDirectionModeChange = async (mode: 'driving' | 'walking') => {
@@ -208,6 +199,12 @@ const ExploreScreen = () => {
 
     const handleMechanicPress = async (mechanic: any) => {
         console.log('ExploreScreen - Mechanic pressed:', mechanic.shop_name);
+        await handleDestinationSelect(mechanic);
+    };
+
+    const handleDestinationSelect = async (mechanic: any) => {
+        console.log('ExploreScreen - Destination selected:', mechanic.shop_name);
+        setShowDestinationPicker(false);
 
         if (!location) {
             Alert.alert('Location Required', 'Please enable location services to get directions.');
@@ -215,61 +212,17 @@ const ExploreScreen = () => {
         }
 
         try {
-            // Check if we already have directions for this mechanic
-            const existingDirection = availableDirections.find(d => d.mechanic.id === mechanic.id);
+            // Set the selected mechanic first
+            setSelectedMechanic(mechanic);
 
-            if (existingDirection) {
-                // Use existing directions - faster switching
-                console.log('ExploreScreen - Using cached directions for:', mechanic.shop_name);
-                selectMechanic(mechanic, location);
+            // Get directions to the selected mechanic
+            console.log('ExploreScreen - Getting directions for:', mechanic.shop_name);
+            const mechanicDirection = await getDirectionsToMechanic(location, mechanic);
 
-                // Show quick switch alert
-                const alertButtons: any[] = [
-                    { text: 'OK' },
-                    { text: '💬 SMS', onPress: () => handleSendSMS(mechanic.phone_number!) }
-                ];
-
-                if (mechanic.phone_number) {
-                    alertButtons.push({
-                        text: '📞 Call',
-                        onPress: () => handleCallMechanic(mechanic.phone_number!)
-                    });
-                }
-
-                Alert.alert(
-                    'Route Updated',
-                    `You're now navigating to ${mechanic.shop_name}\n\nIt's ${existingDirection.distanceText} away\nEstimated travel time: ${existingDirection.durationText}`,
-                    alertButtons
-                );
+            if (mechanicDirection) {
+                console.log('ExploreScreen - Route found:', mechanicDirection.distanceText, mechanicDirection.durationText);
             } else {
-                // Get fresh directions for this mechanic
-                console.log('ExploreScreen - Getting fresh directions for:', mechanic.shop_name);
-                const mechanicDirection = await getDirectionsToMechanic(location, mechanic);
-
-                if (mechanicDirection) {
-                    selectMechanic(mechanic, location);
-
-                    // Show success alert with options
-                    const alertButtons: any[] = [
-                        { text: 'OK' },
-                        { text: '💬 SMS', onPress: () => handleSendSMS(mechanic.phone_number!) }
-                    ];
-
-                    if (mechanic.phone_number) {
-                        alertButtons.push({
-                            text: '📞 Call',
-                            onPress: () => handleCallMechanic(mechanic.phone_number!)
-                        });
-                    }
-
-                    Alert.alert(
-                        'Route Found',
-                        `Great! Here's your route to ${mechanic.shop_name}\n\nIt's ${mechanicDirection.distanceText} away\nEstimated travel time: ${mechanicDirection.durationText}`,
-                        alertButtons
-                    );
-                } else {
-                    Alert.alert('Route Not Found', 'Sorry, we couldn\'t find a route to this mechanic. Please try again or select a different mechanic.');
-                }
+                Alert.alert('Route Not Found', 'Sorry, we couldn\'t find a route to this mechanic. Please try again or select a different mechanic.');
             }
         } catch (error) {
             console.error('Error getting directions:', error);
@@ -335,6 +288,163 @@ const ExploreScreen = () => {
         }
     };
 
+    // Function to fit map to show the entire route
+    const fitMapToRoute = useCallback(() => {
+        if (mapRef.current && currentRoute && location && selectedMechanic) {
+            try {
+                console.log('ExploreScreen - Attempting to fit map to route');
+                console.log('ExploreScreen - Current route:', currentRoute);
+                console.log('ExploreScreen - User location:', location);
+                console.log('ExploreScreen - Selected mechanic:', selectedMechanic);
+
+                const coordinates = getRoutePolylineCoordinates(currentRoute);
+                console.log('ExploreScreen - Route coordinates:', coordinates);
+
+                if (coordinates.length > 0) {
+                    // Validate coordinates are within reasonable bounds
+                    const validCoordinates = coordinates.filter(coord =>
+                        coord.latitude >= -90 && coord.latitude <= 90 &&
+                        coord.longitude >= -180 && coord.longitude <= 180
+                    );
+
+                    if (validCoordinates.length === 0) {
+                        console.warn('ExploreScreen - No valid route coordinates found, fitting to user and mechanic only');
+                        // Fallback to just user and mechanic locations
+                        mapRef.current.fitToCoordinates([
+                            { latitude: location.latitude, longitude: location.longitude },
+                            { latitude: selectedMechanic.latitude, longitude: selectedMechanic.longitude }
+                        ], {
+                            edgePadding: { top: 50, right: 50, bottom: 50, left: 50 },
+                            animated: true,
+                        });
+                        return;
+                    }
+
+                    // Add user location and mechanic location to the coordinates
+                    const allCoordinates = [
+                        { latitude: location.latitude, longitude: location.longitude },
+                        ...validCoordinates,
+                        { latitude: selectedMechanic.latitude, longitude: selectedMechanic.longitude }
+                    ];
+
+                    console.log('ExploreScreen - Fitting map to', allCoordinates.length, 'coordinates');
+                    console.log('ExploreScreen - First coordinate:', allCoordinates[0]);
+                    console.log('ExploreScreen - Last coordinate:', allCoordinates[allCoordinates.length - 1]);
+
+                    mapRef.current.fitToCoordinates(allCoordinates, {
+                        edgePadding: { top: 50, right: 50, bottom: 50, left: 50 },
+                        animated: true,
+                    });
+
+                    console.log('ExploreScreen - Map fitting completed');
+                } else {
+                    console.warn('ExploreScreen - No route coordinates available, fitting to user and mechanic only');
+                    // Fallback to just user and mechanic locations
+                    mapRef.current.fitToCoordinates([
+                        { latitude: location.latitude, longitude: location.longitude },
+                        { latitude: selectedMechanic.latitude, longitude: selectedMechanic.longitude }
+                    ], {
+                        edgePadding: { top: 50, right: 50, bottom: 50, left: 50 },
+                        animated: true,
+                    });
+                }
+            } catch (error) {
+                console.error('ExploreScreen - Error fitting map to route:', error);
+                // Fallback to just user and mechanic locations
+                if (mapRef.current && location && selectedMechanic) {
+                    mapRef.current.fitToCoordinates([
+                        { latitude: location.latitude, longitude: location.longitude },
+                        { latitude: selectedMechanic.latitude, longitude: selectedMechanic.longitude }
+                    ], {
+                        edgePadding: { top: 50, right: 50, bottom: 50, left: 50 },
+                        animated: true,
+                    });
+                }
+            }
+        }
+    }, [currentRoute, location, selectedMechanic]);
+
+    // Auto-fit map to route when a route is selected
+    useEffect(() => {
+        if (currentRoute && selectedMechanic) {
+            // Small delay to ensure the route is rendered
+            const timer = setTimeout(() => {
+                fitMapToRoute();
+            }, 500);
+
+            return () => clearTimeout(timer);
+        }
+    }, [currentRoute, selectedMechanic, fitMapToRoute]);
+
+    // Don't automatically show route modal - let user decide when to view it
+
+    const closeRouteModal = () => {
+        Animated.timing(slideAnim, {
+            toValue: 0,
+            duration: 300,
+            useNativeDriver: true,
+        }).start(() => {
+            setShowRouteModal(false);
+            handleClearDirections();
+        });
+    };
+
+    const hideRouteModal = () => {
+        Animated.timing(slideAnim, {
+            toValue: 0,
+            duration: 300,
+            useNativeDriver: true,
+        }).start(() => {
+            setShowRouteModal(false);
+        });
+    };
+
+    const showRouteModalAgain = () => {
+        if (currentRoute && selectedMechanic) {
+            setShowRouteModal(true);
+            Animated.timing(slideAnim, {
+                toValue: 1,
+                duration: 300,
+                useNativeDriver: true,
+            }).start();
+        }
+    };
+
+    const startNavigation = () => {
+        if (currentRoute && selectedMechanic) {
+            setShowNavigationGuide(true);
+            setCurrentStepIndex(0);
+            setUserProgress(0);
+            console.log('ExploreScreen - Starting navigation to:', selectedMechanic.shop_name);
+        }
+    };
+
+    const nextStep = () => {
+        if (currentRoute && currentRoute.legs[0] && currentRoute.legs[0].steps) {
+            const totalSteps = currentRoute.legs[0].steps.length;
+            if (currentStepIndex < totalSteps - 1) {
+                setCurrentStepIndex(prev => prev + 1);
+                const progress = ((currentStepIndex + 1) / totalSteps) * 100;
+                setUserProgress(progress);
+                console.log('ExploreScreen - Moving to step:', currentStepIndex + 1, 'of', totalSteps);
+            }
+        }
+    };
+
+    const previousStep = () => {
+        if (currentStepIndex > 0) {
+            setCurrentStepIndex(prev => prev - 1);
+            const totalSteps = currentRoute?.legs[0]?.steps?.length || 1;
+            const progress = (currentStepIndex / totalSteps) * 100;
+            setUserProgress(progress);
+            console.log('ExploreScreen - Moving to step:', currentStepIndex - 1, 'of', totalSteps);
+        }
+    };
+
+    const updateUserProgress = (newProgress: number) => {
+        setUserProgress(Math.max(0, Math.min(100, newProgress)));
+    };
+
     const isLoading = locationLoading || mechanicsLoading;
     const safeAreaInsets = getSafeAreaInsets();
 
@@ -366,10 +476,53 @@ const ExploreScreen = () => {
 
                     {viewMode === 'map' ? (
                         <View style={styles.mapContainer}>
+                            {/* Source/Destination Interface */}
+                            <View style={styles.routeInputContainer}>
+                                {/* Source (User Location) */}
+                                <View style={styles.routeInputRow}>
+                                    <View style={styles.routeInputIcon}>
+                                        <Text style={styles.routeInputIconText}>📍</Text>
+                                    </View>
+                                    <View style={styles.routeInputContent}>
+                                        <Text style={styles.routeInputLabel}>From</Text>
+                                        <Text style={styles.routeInputValue}>Your Location</Text>
+                                    </View>
+                                </View>
+
+                                {/* Destination Line */}
+                                <View style={styles.routeInputDivider}>
+                                    <View style={styles.routeInputDividerLine} />
+                                </View>
+
+                                {/* Destination (Mechanic Selection) */}
+                                <TouchableOpacity
+                                    style={styles.routeInputRow}
+                                    onPress={() => setShowDestinationPicker(true)}
+                                >
+                                    <View style={styles.routeInputIcon}>
+                                        <Text style={styles.routeInputIconText}>🔧</Text>
+                                    </View>
+                                    <View style={styles.routeInputContent}>
+                                        <Text style={styles.routeInputLabel}>To</Text>
+                                        <Text style={styles.routeInputValue}>
+                                            {selectedMechanic ? selectedMechanic.shop_name : 'Select a mechanic'}
+                                        </Text>
+                                    </View>
+                                    <View style={styles.routeInputArrow}>
+                                        <Text style={styles.routeInputArrowText}>▼</Text>
+                                    </View>
+                                </TouchableOpacity>
+                            </View>
+
                             <MapView
+                                ref={mapRef}
                                 style={styles.map}
                                 provider={PROVIDER_GOOGLE}
-                                region={location}
+                                region={{
+                                    ...location,
+                                    latitudeDelta: 0.01, // Closer zoom
+                                    longitudeDelta: 0.01,
+                                }}
                                 showsUserLocation={true}
                                 showsMyLocationButton={true}
                                 showsCompass={true}
@@ -419,7 +572,9 @@ const ExploreScreen = () => {
                                 })()}
 
                                 {/* Direction Route Polyline */}
-                                <DirectionPolyline route={currentRoute} />
+                                {currentRoute && (
+                                    <DirectionPolyline route={currentRoute} />
+                                )}
                             </MapView>
 
                             {/* Location Info Panel - On top of map */}
@@ -439,43 +594,6 @@ const ExploreScreen = () => {
                                     </Text>
                                 </View>
                             </View>
-
-                            {/* Direction Mode Selector */}
-                            <View style={styles.directionModePanel}>
-                                <Text style={styles.directionModeTitle}>Route Mode</Text>
-                                <View style={styles.directionModeButtons}>
-                                    <TouchableOpacity
-                                        style={[
-                                            styles.directionModeButton,
-                                            getPreferences().mode === 'driving' && styles.directionModeButtonActive
-                                        ]}
-                                        onPress={() => handleDirectionModeChange('driving')}
-                                    >
-                                        <Text style={[
-                                            styles.directionModeButtonText,
-                                            getPreferences().mode === 'driving' && styles.directionModeButtonTextActive
-                                        ]}>
-                                            🚗 Driving
-                                        </Text>
-                                    </TouchableOpacity>
-                                    <TouchableOpacity
-                                        style={[
-                                            styles.directionModeButton,
-                                            getPreferences().mode === 'walking' && styles.directionModeButtonActive
-                                        ]}
-                                        onPress={() => handleDirectionModeChange('walking')}
-                                    >
-                                        <Text style={[
-                                            styles.directionModeButtonText,
-                                            getPreferences().mode === 'walking' && styles.directionModeButtonTextActive
-                                        ]}>
-                                            🚶 Walking
-                                        </Text>
-                                    </TouchableOpacity>
-                                </View>
-                            </View>
-
-
 
                         </View>
                     ) : (
@@ -549,7 +667,8 @@ const ExploreScreen = () => {
                         </TouchableOpacity>
                     )}
                 </View>
-            )}
+            )
+            }
 
             {/* Location Permission Prompt */}
             <LocationPermissionPrompt
@@ -563,7 +682,336 @@ const ExploreScreen = () => {
             <View style={styles.floatingChatContainer}>
                 <FloatingChatButton onPress={() => router.push('/chat')} />
             </View>
-        </SafeAreaView>
+
+            {/* Location Permission Prompt */}
+            <LocationPermissionPrompt
+                visible={showPermissionPrompt}
+                onRequestPermission={requestLocationPermission}
+                onDismiss={() => setShowPermissionPrompt(false)}
+                onUseDefaultLocation={useDefaultLocation}
+            />
+
+            {/* Floating Chat Button - Moved to bottom right for better visibility */}
+            <View style={styles.floatingChatContainer}>
+                <FloatingChatButton onPress={() => router.push('/chat')} />
+            </View>
+
+            {/* Navigation Overlay - Show when navigation is active */}
+            {showNavigationGuide && currentRoute && selectedMechanic && (
+                <View style={styles.navigationOverlay}>
+                    <View style={styles.navigationHeader}>
+                        <Text style={styles.navigationTitle}>🚗 Navigation Active</Text>
+                        <TouchableOpacity
+                            onPress={() => setShowNavigationGuide(false)}
+                            style={styles.navigationClose}
+                        >
+                            <Text style={styles.navigationCloseText}>✕</Text>
+                        </TouchableOpacity>
+                    </View>
+
+                    {/* Progress Indicator */}
+                    <View style={styles.navigationProgress}>
+                        <View style={styles.navigationProgressBar}>
+                            <View style={[styles.navigationProgressFill, { width: `${userProgress}%` }]} />
+                        </View>
+                        <Text style={styles.navigationProgressText}>
+                            {Math.round(userProgress)}% to {selectedMechanic.shop_name}
+                        </Text>
+                    </View>
+
+                    {/* Current Step Display */}
+                    {currentRoute.legs[0]?.steps && currentRoute.legs[0].steps[currentStepIndex] && (
+                        <View style={styles.navigationStep}>
+                            <View style={styles.navigationStepHeader}>
+                                <Text style={styles.navigationStepNumber}>
+                                    Step {currentStepIndex + 1} of {currentRoute.legs[0].steps.length}
+                                </Text>
+                                <Text style={styles.navigationStepDistance}>
+                                    {currentRoute.legs[0].steps[currentStepIndex].distance.text}
+                                </Text>
+                            </View>
+                            <Text style={styles.navigationStepInstruction}>
+                                {currentRoute.legs[0].steps[currentStepIndex].instruction}
+                            </Text>
+                        </View>
+                    )}
+
+                    {/* Navigation Controls */}
+                    <View style={styles.navigationOverlayControls}>
+                        <TouchableOpacity
+                            style={[styles.navigationButton, currentStepIndex === 0 && styles.navigationButtonDisabled]}
+                            onPress={previousStep}
+                            disabled={currentStepIndex === 0}
+                        >
+                            <Text style={styles.navigationButtonText}>←</Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                            style={styles.navigationButton}
+                            onPress={() => setShowNavigationGuide(false)}
+                        >
+                            <Text style={styles.navigationButtonText}>⏸️</Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                            style={[
+                                styles.navigationButton,
+                                currentStepIndex >= (currentRoute.legs[0]?.steps?.length || 0) - 1 && styles.navigationButtonDisabled
+                            ]}
+                            onPress={nextStep}
+                            disabled={currentStepIndex >= (currentRoute.legs[0]?.steps?.length || 0) - 1}
+                        >
+                            <Text style={styles.navigationButtonText}>→</Text>
+                        </TouchableOpacity>
+                    </View>
+                </View>
+            )}
+
+            {/* Route Options Modal */}
+            <Modal
+                visible={showRouteModal}
+                transparent={true}
+                animationType="none"
+                onRequestClose={closeRouteModal}
+            >
+                <View style={styles.modalOverlay}>
+                    <TouchableOpacity
+                        style={styles.modalBackdrop}
+                        onPress={closeRouteModal}
+                        activeOpacity={1}
+                    />
+                    <Animated.View
+                        style={[
+                            styles.modalContent,
+                            {
+                                transform: [{
+                                    translateY: slideAnim.interpolate({
+                                        inputRange: [0, 1],
+                                        outputRange: [Dimensions.get('window').height, 0]
+                                    })
+                                }]
+                            }
+                        ]}
+                    >
+                        {/* Modal Handle */}
+                        <View style={styles.modalHandle}>
+                            <View style={styles.modalHandleBar} />
+                        </View>
+
+                        <ScrollView style={styles.modalScrollView} showsVerticalScrollIndicator={false}>
+                            {/* Route Information */}
+                            {currentRoute && selectedMechanic && (
+                                <View style={styles.routeInfoSection}>
+                                    <Text style={styles.routeInfoTitle}>🚗 Route to {selectedMechanic.shop_name}</Text>
+                                    <View style={styles.routeInfoRow}>
+                                        <Text style={styles.routeInfoLabel}>Distance:</Text>
+                                        <Text style={styles.routeInfoValue}>
+                                            {currentRoute.legs[0]?.distance?.text || 'N/A'}
+                                        </Text>
+                                    </View>
+                                    <View style={styles.routeInfoRow}>
+                                        <Text style={styles.routeInfoLabel}>Duration:</Text>
+                                        <Text style={styles.routeInfoValue}>
+                                            {currentRoute.legs[0]?.duration?.text || 'N/A'}
+                                        </Text>
+                                    </View>
+                                    {currentRoute.legs[0]?.duration_in_traffic && (
+                                        <View style={styles.routeInfoRow}>
+                                            <Text style={styles.routeInfoLabel}>With Traffic:</Text>
+                                            <Text style={styles.routeInfoValue}>
+                                                {currentRoute.legs[0].duration_in_traffic.text}
+                                            </Text>
+                                        </View>
+                                    )}
+                                </View>
+                            )}
+
+                            {/* Direction Mode Selector */}
+                            <View style={styles.modalSection}>
+                                <Text style={styles.modalSectionTitle}>Route Mode</Text>
+                                <View style={styles.directionModeButtons}>
+                                    <TouchableOpacity
+                                        style={[
+                                            styles.directionModeButton,
+                                            getPreferences().mode === 'driving' && styles.directionModeButtonActive
+                                        ]}
+                                        onPress={() => handleDirectionModeChange('driving')}
+                                    >
+                                        <Text style={[
+                                            styles.directionModeButtonText,
+                                            getPreferences().mode === 'driving' && styles.directionModeButtonTextActive
+                                        ]}>
+                                            🚗 Driving
+                                        </Text>
+                                    </TouchableOpacity>
+                                    <TouchableOpacity
+                                        style={[
+                                            styles.directionModeButton,
+                                            getPreferences().mode === 'walking' && styles.directionModeButtonActive
+                                        ]}
+                                        onPress={() => handleDirectionModeChange('walking')}
+                                    >
+                                        <Text style={[
+                                            styles.directionModeButtonText,
+                                            getPreferences().mode === 'walking' && styles.directionModeButtonTextActive
+                                        ]}>
+                                            🚶 Walking
+                                        </Text>
+                                    </TouchableOpacity>
+                                </View>
+                            </View>
+
+                            {/* Navigation Guide */}
+                            {currentRoute && selectedMechanic && (
+                                <View style={styles.modalSection}>
+                                    <Text style={styles.modalSectionTitle}>Navigation Guide</Text>
+
+                                    {/* Progress Bar */}
+                                    <View style={styles.progressContainer}>
+                                        <View style={styles.progressBar}>
+                                            <View style={[styles.progressFill, { width: `${userProgress}%` }]} />
+                                        </View>
+                                        <Text style={styles.progressText}>{Math.round(userProgress)}% Complete</Text>
+                                    </View>
+
+                                    {/* Current Step */}
+                                    {currentRoute.legs[0]?.steps && currentRoute.legs[0].steps[currentStepIndex] && (
+                                        <View style={styles.currentStepContainer}>
+                                            <View style={styles.stepHeader}>
+                                                <Text style={styles.stepNumber}>Step {currentStepIndex + 1}</Text>
+                                                <Text style={styles.stepDistance}>
+                                                    {currentRoute.legs[0].steps[currentStepIndex].distance.text}
+                                                </Text>
+                                            </View>
+                                            <Text style={styles.stepInstruction}>
+                                                {currentRoute.legs[0].steps[currentStepIndex].instruction}
+                                            </Text>
+                                        </View>
+                                    )}
+
+                                    {/* Navigation Controls */}
+                                    <View style={styles.navigationControls}>
+                                        <TouchableOpacity
+                                            style={[styles.navButton, currentStepIndex === 0 && styles.navButtonDisabled]}
+                                            onPress={previousStep}
+                                            disabled={currentStepIndex === 0}
+                                        >
+                                            <Text style={styles.navButtonText}>← Previous</Text>
+                                        </TouchableOpacity>
+
+                                        <TouchableOpacity
+                                            style={styles.startNavButton}
+                                            onPress={startNavigation}
+                                        >
+                                            <Text style={styles.startNavButtonText}>🚗 Start Navigation</Text>
+                                        </TouchableOpacity>
+
+                                        <TouchableOpacity
+                                            style={[
+                                                styles.navButton,
+                                                currentStepIndex >= (currentRoute.legs[0]?.steps?.length || 0) - 1 && styles.navButtonDisabled
+                                            ]}
+                                            onPress={nextStep}
+                                            disabled={currentStepIndex >= (currentRoute.legs[0]?.steps?.length || 0) - 1}
+                                        >
+                                            <Text style={styles.navButtonText}>Next →</Text>
+                                        </TouchableOpacity>
+                                    </View>
+                                </View>
+                            )}
+
+                            {/* Action Buttons */}
+                            {selectedMechanic && (
+                                <View style={styles.modalSection}>
+                                    <Text style={styles.modalSectionTitle}>Contact Options</Text>
+                                    <View style={styles.actionButtons}>
+                                        {selectedMechanic.phone_number && (
+                                            <TouchableOpacity
+                                                style={styles.actionButton}
+                                                onPress={() => handleCallMechanic(selectedMechanic.phone_number!)}
+                                            >
+                                                <Text style={styles.actionButtonText}>📞 Call</Text>
+                                            </TouchableOpacity>
+                                        )}
+                                        <TouchableOpacity
+                                            style={styles.actionButton}
+                                            onPress={() => handleSendSMS(selectedMechanic.phone_number || '')}
+                                        >
+                                            <Text style={styles.actionButtonText}>💬 SMS</Text>
+                                        </TouchableOpacity>
+                                    </View>
+                                </View>
+                            )}
+
+                            {/* Action Buttons */}
+                            <View style={styles.modalSection}>
+                                <View style={styles.modalActionButtons}>
+                                    <TouchableOpacity
+                                        style={styles.hideButton}
+                                        onPress={hideRouteModal}
+                                    >
+                                        <Text style={styles.hideButtonText}>Hide</Text>
+                                    </TouchableOpacity>
+                                    <TouchableOpacity
+                                        style={styles.closeButton}
+                                        onPress={closeRouteModal}
+                                    >
+                                        <Text style={styles.closeButtonText}>Close Route</Text>
+                                    </TouchableOpacity>
+                                </View>
+                            </View>
+                        </ScrollView>
+                    </Animated.View>
+                </View>
+            </Modal>
+
+            {/* Destination Picker Modal */}
+            <Modal
+                visible={showDestinationPicker}
+                transparent={true}
+                animationType="slide"
+                onRequestClose={() => setShowDestinationPicker(false)}
+            >
+                <View style={styles.modalOverlay}>
+                    <TouchableOpacity
+                        style={styles.modalBackdrop}
+                        onPress={() => setShowDestinationPicker(false)}
+                        activeOpacity={1}
+                    />
+                    <View style={styles.destinationPickerContent}>
+                        <View style={styles.destinationPickerHeader}>
+                            <Text style={styles.destinationPickerTitle}>Select Destination</Text>
+                            <TouchableOpacity
+                                onPress={() => setShowDestinationPicker(false)}
+                                style={styles.destinationPickerClose}
+                            >
+                                <Text style={styles.destinationPickerCloseText}>✕</Text>
+                            </TouchableOpacity>
+                        </View>
+                        <ScrollView style={styles.destinationPickerList}>
+                            {mechanics.map((mechanic, index) => (
+                                <TouchableOpacity
+                                    key={mechanic.id || index}
+                                    style={styles.destinationPickerItem}
+                                    onPress={() => handleDestinationSelect(mechanic)}
+                                >
+                                    <View style={styles.destinationPickerItemIcon}>
+                                        <Text style={styles.destinationPickerItemIconText}>🔧</Text>
+                                    </View>
+                                    <View style={styles.destinationPickerItemContent}>
+                                        <Text style={styles.destinationPickerItemName}>{mechanic.shop_name}</Text>
+                                        <Text style={styles.destinationPickerItemAddress}>{mechanic.location || 'No address'}</Text>
+                                    </View>
+                                    <View style={styles.destinationPickerItemArrow}>
+                                        <Text style={styles.destinationPickerItemArrowText}>→</Text>
+                                    </View>
+                                </TouchableOpacity>
+                            ))}
+                        </ScrollView>
+                    </View>
+                </View>
+            </Modal>
+        </SafeAreaView >
     );
 };
 
@@ -739,6 +1187,92 @@ const styles = StyleSheet.create({
         right: SPACING.L,
         zIndex: 10,
     },
+    floatingRouteContainer: {
+        position: 'absolute',
+        top: '70%',
+        right: SPACING.L,
+        zIndex: 10,
+    },
+    floatingRouteButton: {
+        width: 56,
+        height: 56,
+        borderRadius: 28,
+        backgroundColor: '#007AFF',
+        justifyContent: 'center',
+        alignItems: 'center',
+        shadowColor: '#000',
+        shadowOffset: {
+            width: 0,
+            height: 2,
+        },
+        shadowOpacity: 0.25,
+        shadowRadius: 3.84,
+        elevation: 5,
+    },
+    floatingRouteButtonText: {
+        fontSize: 24,
+    },
+    // Route Input Styles
+    routeInputContainer: {
+        backgroundColor: '#fff',
+        margin: SPACING.M,
+        borderRadius: BORDER_RADIUS.M,
+        padding: SPACING.S,
+        shadowColor: '#000',
+        shadowOffset: {
+            width: 0,
+            height: 2,
+        },
+        shadowOpacity: 0.1,
+        shadowRadius: 4,
+        elevation: 3,
+    },
+    routeInputRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingVertical: SPACING.XS,
+    },
+    routeInputIcon: {
+        width: 24,
+        height: 24,
+        borderRadius: 12,
+        backgroundColor: '#f0f0f0',
+        justifyContent: 'center',
+        alignItems: 'center',
+        marginRight: SPACING.S,
+    },
+    routeInputIconText: {
+        fontSize: 14,
+    },
+    routeInputContent: {
+        flex: 1,
+    },
+    routeInputLabel: {
+        fontSize: FONT_SIZES.XS,
+        color: '#666',
+        marginBottom: SPACING.XS,
+    },
+    routeInputValue: {
+        fontSize: FONT_SIZES.S,
+        color: '#333',
+        fontWeight: '500',
+    },
+    routeInputDivider: {
+        alignItems: 'center',
+        paddingVertical: SPACING.XS,
+    },
+    routeInputDividerLine: {
+        width: 2,
+        height: 20,
+        backgroundColor: '#ddd',
+    },
+    routeInputArrow: {
+        paddingHorizontal: SPACING.S,
+    },
+    routeInputArrowText: {
+        fontSize: FONT_SIZES.S,
+        color: '#666',
+    },
     mapContainer: {
         flex: 1,
     },
@@ -798,31 +1332,7 @@ const styles = StyleSheet.create({
         color: '#007AFF',
         fontWeight: '500',
     },
-    directionModePanel: {
-        position: 'absolute',
-        top: SPACING.L + 80, // Below location panel
-        left: SPACING.L,
-        right: SPACING.L,
-        backgroundColor: 'rgba(255, 255, 255, 0.9)',
-        borderRadius: BORDER_RADIUS.L,
-        padding: SPACING.M,
-        shadowColor: '#000',
-        shadowOffset: {
-            width: 0,
-            height: 2,
-        },
-        shadowOpacity: 0.1,
-        shadowRadius: 4,
-        elevation: 3,
-        zIndex: 5,
-    },
-    directionModeTitle: {
-        fontSize: FONT_SIZES.S,
-        fontWeight: '600',
-        color: '#333',
-        marginBottom: SPACING.S,
-        textAlign: 'center',
-    },
+
     directionModeButtons: {
         flexDirection: 'row',
         justifyContent: 'space-between',
@@ -847,6 +1357,426 @@ const styles = StyleSheet.create({
     },
     directionModeButtonTextActive: {
         color: '#fff',
+    },
+
+    // Modal Styles
+    modalOverlay: {
+        flex: 1,
+        backgroundColor: 'rgba(0, 0, 0, 0.5)',
+        justifyContent: 'flex-end',
+    },
+    modalBackdrop: {
+        flex: 1,
+    },
+    modalContent: {
+        backgroundColor: '#fff',
+        borderTopLeftRadius: BORDER_RADIUS.XL,
+        borderTopRightRadius: BORDER_RADIUS.XL,
+        maxHeight: '80%',
+        minHeight: '50%',
+    },
+    modalHandle: {
+        alignItems: 'center',
+        paddingVertical: SPACING.S,
+    },
+    modalHandleBar: {
+        width: 40,
+        height: 4,
+        backgroundColor: '#ddd',
+        borderRadius: 2,
+    },
+    modalScrollView: {
+        paddingHorizontal: SPACING.L,
+        paddingBottom: SPACING.L,
+    },
+    modalSection: {
+        marginBottom: SPACING.L,
+    },
+    modalSectionTitle: {
+        fontSize: FONT_SIZES.L,
+        fontWeight: '600',
+        color: '#333',
+        marginBottom: SPACING.M,
+    },
+    routeInfoSection: {
+        backgroundColor: '#f8f9fa',
+        borderRadius: BORDER_RADIUS.L,
+        padding: SPACING.M,
+        marginBottom: SPACING.L,
+    },
+    routeInfoTitle: {
+        fontSize: FONT_SIZES.L,
+        fontWeight: '600',
+        color: '#333',
+        marginBottom: SPACING.M,
+        textAlign: 'center',
+    },
+    routeInfoRow: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        marginBottom: SPACING.S,
+    },
+    routeInfoLabel: {
+        fontSize: FONT_SIZES.M,
+        color: '#666',
+        fontWeight: '500',
+    },
+    routeInfoValue: {
+        fontSize: FONT_SIZES.M,
+        color: '#333',
+        fontWeight: '600',
+    },
+    actionButtons: {
+        flexDirection: 'row',
+        gap: SPACING.M,
+    },
+    actionButton: {
+        flex: 1,
+        backgroundColor: '#007AFF',
+        paddingVertical: SPACING.M,
+        paddingHorizontal: SPACING.L,
+        borderRadius: BORDER_RADIUS.M,
+        alignItems: 'center',
+    },
+    actionButtonText: {
+        color: '#fff',
+        fontSize: FONT_SIZES.M,
+        fontWeight: '600',
+    },
+    modalActionButtons: {
+        flexDirection: 'row',
+        gap: SPACING.M,
+    },
+    hideButton: {
+        flex: 1,
+        backgroundColor: '#007AFF',
+        paddingVertical: SPACING.M,
+        paddingHorizontal: SPACING.L,
+        borderRadius: BORDER_RADIUS.M,
+        alignItems: 'center',
+    },
+    hideButtonText: {
+        color: '#fff',
+        fontSize: FONT_SIZES.M,
+        fontWeight: '600',
+    },
+    closeButton: {
+        flex: 1,
+        backgroundColor: '#ff3b30',
+        paddingVertical: SPACING.M,
+        paddingHorizontal: SPACING.L,
+        borderRadius: BORDER_RADIUS.M,
+        alignItems: 'center',
+    },
+    closeButtonText: {
+        color: '#fff',
+        fontSize: FONT_SIZES.M,
+        fontWeight: '600',
+    },
+
+    // Destination Picker Styles
+    destinationPickerContent: {
+        backgroundColor: '#fff',
+        borderTopLeftRadius: BORDER_RADIUS.XL,
+        borderTopRightRadius: BORDER_RADIUS.XL,
+        maxHeight: '40%',
+        minHeight: '20%',
+        shadowColor: '#000',
+        shadowOffset: {
+            width: 0,
+            height: 2,
+        },
+        shadowOpacity: 0.1,
+        shadowRadius: 4,
+        elevation: 3,
+    },
+    destinationPickerHeader: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        padding: SPACING.S,
+        borderBottomWidth: 1,
+        borderBottomColor: '#eee',
+    },
+    destinationPickerTitle: {
+        fontSize: FONT_SIZES.L,
+        fontWeight: '600',
+        color: '#333',
+    },
+    destinationPickerClose: {
+        padding: SPACING.S,
+    },
+    destinationPickerCloseText: {
+        fontSize: FONT_SIZES.L,
+        color: '#666',
+    },
+    destinationPickerList: {
+        padding: SPACING.M,
+    },
+    destinationPickerItem: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingVertical: SPACING.S,
+        borderBottomWidth: 1,
+        borderBottomColor: '#eee',
+    },
+    destinationPickerItemIcon: {
+        width: 32,
+        height: 32,
+        borderRadius: 16,
+        backgroundColor: '#f0f0f0',
+        justifyContent: 'center',
+        alignItems: 'center',
+        marginRight: SPACING.M,
+    },
+    destinationPickerItemIconText: {
+        fontSize: 16,
+    },
+    destinationPickerItemContent: {
+        flex: 1,
+    },
+    destinationPickerItemName: {
+        fontSize: FONT_SIZES.M,
+        fontWeight: '500',
+        color: '#333',
+        marginBottom: SPACING.XS,
+    },
+    destinationPickerItemAddress: {
+        fontSize: FONT_SIZES.S,
+        color: '#666',
+    },
+    destinationPickerItemArrow: {
+        paddingHorizontal: SPACING.S,
+    },
+    destinationPickerItemArrowText: {
+        fontSize: FONT_SIZES.S,
+        color: '#666',
+    },
+    // Navigation Guide Styles
+    progressContainer: {
+        marginBottom: SPACING.M,
+    },
+    progressBar: {
+        height: 8,
+        backgroundColor: '#f0f0f0',
+        borderRadius: 4,
+        overflow: 'hidden',
+        marginBottom: SPACING.XS,
+    },
+    progressFill: {
+        height: '100%',
+        backgroundColor: '#007AFF',
+        borderRadius: 4,
+    },
+    progressText: {
+        fontSize: FONT_SIZES.S,
+        color: '#666',
+        textAlign: 'center',
+    },
+    currentStepContainer: {
+        backgroundColor: '#f8f9fa',
+        borderRadius: BORDER_RADIUS.M,
+        padding: SPACING.M,
+        marginBottom: SPACING.M,
+    },
+    stepHeader: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        marginBottom: SPACING.S,
+    },
+    stepNumber: {
+        fontSize: FONT_SIZES.M,
+        fontWeight: '600',
+        color: '#007AFF',
+    },
+    stepDistance: {
+        fontSize: FONT_SIZES.S,
+        color: '#666',
+        backgroundColor: '#e3f2fd',
+        paddingHorizontal: SPACING.S,
+        paddingVertical: SPACING.XS,
+        borderRadius: BORDER_RADIUS.S,
+    },
+    stepInstruction: {
+        fontSize: FONT_SIZES.M,
+        color: '#333',
+        lineHeight: FONT_SIZES.M * 1.4,
+    },
+    navigationControls: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        gap: SPACING.S,
+    },
+    navButton: {
+        flex: 1,
+        backgroundColor: '#f0f0f0',
+        paddingVertical: SPACING.S,
+        paddingHorizontal: SPACING.M,
+        borderRadius: BORDER_RADIUS.M,
+        alignItems: 'center',
+    },
+    navButtonDisabled: {
+        backgroundColor: '#f0f0f0',
+        opacity: 0.5,
+    },
+    navButtonText: {
+        fontSize: FONT_SIZES.S,
+        color: '#666',
+        fontWeight: '500',
+    },
+    startNavButton: {
+        flex: 2,
+        backgroundColor: '#007AFF',
+        paddingVertical: SPACING.M,
+        paddingHorizontal: SPACING.L,
+        borderRadius: BORDER_RADIUS.M,
+        alignItems: 'center',
+    },
+    startNavButtonText: {
+        fontSize: FONT_SIZES.M,
+        color: '#fff',
+        fontWeight: '600',
+    },
+    // Navigation Overlay Styles
+    navigationOverlay: {
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        right: 0,
+        bottom: 0,
+        backgroundColor: 'rgba(0, 0, 0, 0.8)',
+        justifyContent: 'center',
+        alignItems: 'center',
+        zIndex: 20,
+    },
+    navigationHeader: {
+        position: 'absolute',
+        top: 50,
+        left: 0,
+        right: 0,
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        paddingHorizontal: SPACING.L,
+        paddingVertical: SPACING.M,
+        backgroundColor: 'rgba(255, 255, 255, 0.9)',
+    },
+    navigationTitle: {
+        fontSize: FONT_SIZES.L,
+        fontWeight: '600',
+        color: '#333',
+    },
+    navigationClose: {
+        padding: SPACING.S,
+    },
+    navigationCloseText: {
+        fontSize: FONT_SIZES.L,
+        color: '#666',
+    },
+    navigationProgress: {
+        position: 'absolute',
+        top: 120,
+        left: SPACING.L,
+        right: SPACING.L,
+        backgroundColor: 'rgba(255, 255, 255, 0.9)',
+        borderRadius: BORDER_RADIUS.M,
+        padding: SPACING.M,
+    },
+    navigationProgressBar: {
+        height: 12,
+        backgroundColor: '#f0f0f0',
+        borderRadius: 6,
+        overflow: 'hidden',
+        marginBottom: SPACING.S,
+    },
+    navigationProgressFill: {
+        height: '100%',
+        backgroundColor: '#007AFF',
+        borderRadius: 6,
+    },
+    navigationProgressText: {
+        fontSize: FONT_SIZES.M,
+        fontWeight: '600',
+        color: '#333',
+        textAlign: 'center',
+    },
+    navigationStep: {
+        position: 'absolute',
+        top: 200,
+        left: SPACING.L,
+        right: SPACING.L,
+        backgroundColor: 'rgba(255, 255, 255, 0.95)',
+        borderRadius: BORDER_RADIUS.L,
+        padding: SPACING.L,
+        shadowColor: '#000',
+        shadowOffset: {
+            width: 0,
+            height: 4,
+        },
+        shadowOpacity: 0.3,
+        shadowRadius: 8,
+        elevation: 8,
+    },
+    navigationStepHeader: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        marginBottom: SPACING.M,
+    },
+    navigationStepNumber: {
+        fontSize: FONT_SIZES.L,
+        fontWeight: '600',
+        color: '#007AFF',
+    },
+    navigationStepDistance: {
+        fontSize: FONT_SIZES.M,
+        color: '#666',
+        backgroundColor: '#e3f2fd',
+        paddingHorizontal: SPACING.M,
+        paddingVertical: SPACING.S,
+        borderRadius: BORDER_RADIUS.M,
+    },
+    navigationStepInstruction: {
+        fontSize: FONT_SIZES.L,
+        color: '#333',
+        lineHeight: FONT_SIZES.L * 1.4,
+        textAlign: 'center',
+    },
+    navigationOverlayControls: {
+        position: 'absolute',
+        bottom: 100,
+        left: SPACING.L,
+        right: SPACING.L,
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        gap: SPACING.M,
+    },
+    navigationButton: {
+        width: 60,
+        height: 60,
+        borderRadius: 30,
+        backgroundColor: 'rgba(255, 255, 255, 0.9)',
+        justifyContent: 'center',
+        alignItems: 'center',
+        shadowColor: '#000',
+        shadowOffset: {
+            width: 0,
+            height: 2,
+        },
+        shadowOpacity: 0.3,
+        shadowRadius: 4,
+        elevation: 4,
+    },
+    navigationButtonDisabled: {
+        opacity: 0.5,
+    },
+    navigationButtonText: {
+        fontSize: FONT_SIZES.L,
+        color: '#333',
     },
 
 })

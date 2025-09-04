@@ -198,6 +198,9 @@ export class DirectionService {
             });
         }
 
+        console.log('DirectionService - Decoded polyline:', poly);
+        console.log('DirectionService - First point:', poly[0]);
+        console.log('DirectionService - Last point:', poly[poly.length - 1]);
         return poly;
     }
 
