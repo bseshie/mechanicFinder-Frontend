@@ -25,11 +25,11 @@ export const MechanicList: React.FC<MechanicListProps> = ({
     try {
       // Clean the phone number (remove all non-digit characters except +)
       let cleanPhoneNumber = phoneNumber.replace(/[^\d+]/g, '');
-      
+
       // Create the tel: URL and redirect directly
       const phoneUrl = `tel:${cleanPhoneNumber}`;
       await Linking.openURL(phoneUrl);
-      
+
     } catch (error) {
       console.error('Error making phone call:', error);
       Alert.alert('Call Failed', 'Unable to make the phone call. Please try calling manually.');
@@ -38,12 +38,12 @@ export const MechanicList: React.FC<MechanicListProps> = ({
 
   const renderMechanic = ({ item, index }: { item: Mechanic; index: number }) => {
     // Validate distance and format it
-    const distance = typeof item.distance_km === 'number' && !isNaN(item.distance_km) 
-      ? item.distance_km 
+    const distance = typeof item.distance_km === 'number' && !isNaN(item.distance_km)
+      ? item.distance_km
       : 0;
-    
+
     const formattedDistance = formatDistance(distance);
-    
+
     // Show ranking for top 3 closest mechanics
     const showRanking = index < 3;
     const getRankingEmoji = (index: number) => {
@@ -82,7 +82,7 @@ export const MechanicList: React.FC<MechanicListProps> = ({
         </View>
         <View style={styles.actionButtons}>
           {item.phone_number && (
-            <TouchableOpacity 
+            <TouchableOpacity
               style={styles.callButton}
               onPress={(e) => {
                 e.stopPropagation();
@@ -90,6 +90,17 @@ export const MechanicList: React.FC<MechanicListProps> = ({
               }}
             >
               <Ionicons name="call" size={20} color="#007AFF" />
+            </TouchableOpacity>
+          )}
+          {item.phone_number && (
+            <TouchableOpacity
+              style={styles.smsButton}
+              onPress={(e) => {
+                e.stopPropagation();
+                Linking.openURL(`sms:${item.phone_number}`);
+              }}
+            >
+              <Ionicons name="chatbubble-outline" size={20} color="#007AFF" />
             </TouchableOpacity>
           )}
           <Ionicons name="chevron-forward" size={20} color="#ccc" />
@@ -100,7 +111,7 @@ export const MechanicList: React.FC<MechanicListProps> = ({
 
   const renderFooter = () => {
     if (!hasMorePages) return null;
-    
+
     return (
       <View style={styles.footer}>
         {loading ? (
@@ -221,6 +232,9 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   callButton: {
+    padding: 8,
+  },
+  smsButton: {
     padding: 8,
   },
   footer: {

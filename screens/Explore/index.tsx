@@ -78,19 +78,10 @@ const ExploreScreen = () => {
         currentRoute,
         selectedMechanic,
         availableDirections,
-        loading: directionsLoading,
-        error: directionsError,
         getDirectionsToMechanic,
-        getDirectionsToMechanics,
-        selectMechanic,
         clearDirections,
         updatePreferences,
         getPreferences,
-        decodePolyline,
-        getRouteInfo,
-        hasDirectionsForMechanic,
-        getDirectionsForMechanic,
-        setCurrentRoute,
         setSelectedMechanic
     } = useDirection();
 
@@ -99,7 +90,6 @@ const ExploreScreen = () => {
         walkingSteps,
         startNavigation: startWalkingNavigation,
         stopNavigation: stopWalkingNavigation,
-        updateUserLocation: updateWalkingLocation,
         skipToNextStep: skipWalkingStep,
         goToPreviousStep: goToPreviousWalkingStep,
     } = useWalkingNavigation();
@@ -1087,6 +1077,7 @@ const ExploreScreen = () => {
                 onPreviousStep={goToPreviousWalkingStep}
                 onStopNavigation={handleStopWalkingNavigation}
             />
+
         </SafeAreaView >
     );
 };
