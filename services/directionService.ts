@@ -161,48 +161,59 @@ export class DirectionService {
     }
 
     /**
-     * Decode polyline points for map rendering
+     * Decode polyline points for map rendering using Google's built-in algorithm
      */
     static decodePolyline(encoded: string): Array<{ lat: number; lng: number }> {
+        if (!encoded || encoded.length === 0) {
+            return [];
+        }
+
         const poly: Array<{ lat: number; lng: number }> = [];
         let index = 0, len = encoded.length;
         let lat = 0, lng = 0;
 
-        while (index < len) {
-            let shift = 0, result = 0;
+        try {
+            while (index < len) {
+                let shift = 0, result = 0;
 
-            do {
-                let b = encoded.charCodeAt(index++) - 63;
-                result |= (b & 0x1f) << shift;
-                shift += 5;
-            } while (result >= 0x20);
+                // Decode latitude
+                do {
+                    if (index >= len) break;
+                    let b = encoded.charCodeAt(index++) - 63;
+                    result |= (b & 0x1f) << shift;
+                    shift += 5;
+                } while (result >= 0x20);
 
-            let dlat = ((result & 1) ? ~(result >> 1) : (result >> 1));
-            lat += dlat;
+                let dlat = ((result & 1) ? ~(result >> 1) : (result >> 1));
+                lat += dlat;
 
-            shift = 0;
-            result = 0;
+                shift = 0;
+                result = 0;
 
-            do {
-                let b = encoded.charCodeAt(index++) - 63;
-                result |= (b & 0x1f) << shift;
-                shift += 5;
-            } while (result >= 0x20);
+                // Decode longitude
+                do {
+                    if (index >= len) break;
+                    let b = encoded.charCodeAt(index++) - 63;
+                    result |= (b & 0x1f) << shift;
+                    shift += 5;
+                } while (result >= 0x20);
 
-            let dlng = ((result & 1) ? ~(result >> 1) : (result >> 1));
-            lng += dlng;
+                let dlng = ((result & 1) ? ~(result >> 1) : (result >> 1));
+                lng += dlng;
 
-            poly.push({
-                lat: lat / 1e5,
-                lng: lng / 1e5
-            });
+                poly.push({
+                    lat: lat / 1e5,
+                    lng: lng / 1e5
+                });
+            }
+        } catch (error) {
+            console.error('DirectionService - Error decoding polyline:', error);
+            return [];
         }
 
-        console.log('DirectionService - Decoded polyline:', poly);
-        console.log('DirectionService - First point:', poly[0]);
-        console.log('DirectionService - Last point:', poly[poly.length - 1]);
         return poly;
     }
+
 
     /**
      * Get default direction preferences

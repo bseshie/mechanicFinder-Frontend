@@ -1,8 +1,8 @@
 // Direction Route component for displaying routes on the map
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { Polyline } from 'react-native-maps';
-import { DirectionService } from '../services/directionService';
+import MapViewDirections from 'react-native-maps-directions';
+import { GOOGLE_MAPS_CONFIG } from '../constants/api';
 import { DirectionRoute as DirectionRouteType, DirectionStep } from '../types/direction';
 
 interface DirectionRouteProps {
@@ -65,95 +65,80 @@ export const RouteSummary: React.FC<{ route: DirectionRouteType | null }> = ({ r
     );
 };
 
-// Utility function to get polyline coordinates for map rendering
-export const getRoutePolylineCoordinates = (route: DirectionRouteType | null) => {
-    if (!route) {
-        return [];
-    }
+// Legacy polyline utility - now replaced by react-native-maps-directions
+// Keeping for reference, but no longer used in the main components
 
-    // Decode the polyline points
-    const polylinePoints = DirectionService.decodePolyline(route.overview_polyline.points);
+// Component for rendering directions using react-native-maps-directions
+export const DirectionPolyline: React.FC<{
+    origin: { latitude: number; longitude: number };
+    destination: { latitude: number; longitude: number };
+    strokeColor?: string;
+    strokeWidth?: number;
+    mode?: 'DRIVING' | 'WALKING' | 'BICYCLING' | 'TRANSIT';
+    onReady?: (result: any) => void;
+    onError?: (errorMessage: string) => void;
+}> = ({
+    origin,
+    destination,
+    strokeColor = "#007AFF",
+    strokeWidth = 8,
+    mode = "DRIVING",
+    onReady,
+    onError
+}) => {
+        return (
+            <MapViewDirections
+                origin={origin}
+                destination={destination}
+                apikey={GOOGLE_MAPS_CONFIG.API_KEY}
+                strokeWidth={strokeWidth}
+                strokeColor={strokeColor}
+                mode={mode}
+                optimizeWaypoints={true}
+                onReady={onReady}
+                onError={onError}
+                precision="high"
+                timePrecision="now"
+                language="en"
+                resetOnChange={false}
+            />
+        );
+    };
 
-    console.log('getRoutePolylineCoordinates - Raw polyline points:', polylinePoints);
-
-    // Check if the decoded coordinates look reasonable (should be around the route bounds)
-    const firstPoint = polylinePoints[0];
-    const lastPoint = polylinePoints[polylinePoints.length - 1];
-
-    // If coordinates are very small (likely wrong), create a simple line from start to end
-    if (Math.abs(firstPoint.lat) < 1 && Math.abs(firstPoint.lng) < 1) {
-        console.warn('getRoutePolylineCoordinates - Decoded coordinates seem wrong, creating simple line');
-
-        if (route.legs && route.legs[0]) {
-            const startLocation = route.legs[0].start_location;
-            const endLocation = route.legs[0].end_location;
-
-            if (startLocation && endLocation) {
-                return [
-                    { latitude: startLocation.lat, longitude: startLocation.lng },
-                    { latitude: endLocation.lat, longitude: endLocation.lng }
-                ];
-            }
-        }
-    }
-
-    // Convert to the format expected by react-native-maps
-    return polylinePoints.map(point => ({
-        latitude: point.lat,
-        longitude: point.lng
-    }));
-};
-
-// Component for rendering polyline within MapView
-export const DirectionPolyline: React.FC<{ route: DirectionRouteType | null }> = ({ route }) => {
-    if (!route) {
-        console.log('DirectionPolyline - No route provided');
-        return null;
-    }
-
-    console.log('DirectionPolyline - Route received:', route);
-    console.log('DirectionPolyline - Route overview_polyline:', route.overview_polyline);
-
-    const coordinates = getRoutePolylineCoordinates(route);
-    console.log('DirectionPolyline - Decoded coordinates:', coordinates);
-
-    // Don't render if we don't have enough coordinates
-    if (coordinates.length < 2) {
-        console.log('DirectionPolyline - Not enough coordinates to render route (need at least 2, got', coordinates.length, ')');
-        return null;
-    }
-
-    // Validate coordinates are within reasonable bounds
-    const validCoordinates = coordinates.filter(coord =>
-        coord.latitude >= -90 && coord.latitude <= 90 &&
-        coord.longitude >= -180 && coord.longitude <= 180
-    );
-
-    if (validCoordinates.length !== coordinates.length) {
-        console.warn('DirectionPolyline - Some coordinates were invalid and filtered out');
-    }
-
-    if (validCoordinates.length < 2) {
-        console.log('DirectionPolyline - Not enough valid coordinates to render route');
-        return null;
-    }
-
-    console.log('DirectionPolyline - Rendering route with', validCoordinates.length, 'valid coordinates');
-    console.log('DirectionPolyline - First coordinate:', validCoordinates[0]);
-    console.log('DirectionPolyline - Last coordinate:', validCoordinates[validCoordinates.length - 1]);
-
-    return (
-        <Polyline
-            coordinates={validCoordinates}
-            strokeColor="#007AFF"
-            strokeWidth={6}
-            zIndex={2}
-            lineCap="round"
-            lineJoin="round"
-            geodesic={true}
-        />
-    );
-};
+// Component specifically for walking navigation with detailed path using Google's built-in polyline
+export const WalkingRoutePolyline: React.FC<{
+    origin: { latitude: number; longitude: number };
+    destination: { latitude: number; longitude: number };
+    strokeColor?: string;
+    strokeWidth?: number;
+    onReady?: (result: any) => void;
+    onError?: (errorMessage: string) => void;
+}> = ({
+    origin,
+    destination,
+    strokeColor = "#007AFF",
+    strokeWidth = 6,
+    onReady,
+    onError
+}) => {
+        return (
+            <MapViewDirections
+                origin={origin}
+                destination={destination}
+                apikey={GOOGLE_MAPS_CONFIG.API_KEY}
+                strokeWidth={strokeWidth}
+                strokeColor={strokeColor}
+                mode="WALKING"
+                optimizeWaypoints={true}
+                onReady={onReady}
+                onError={onError}
+                precision="high"
+                timePrecision="now"
+                language="en"
+                resetOnChange={false}
+            />
+        );
+    };
 
 // Component for displaying route information
 export const DirectionRouteInfo: React.FC<DirectionRouteProps> = ({ route }) => {

@@ -1,13 +1,17 @@
-import { DirectionPolyline, getRoutePolylineCoordinates } from '@/components/DirectionRoute';
+import { DirectionPolyline, WalkingRoutePolyline } from '@/components/DirectionRoute';
 import FloatingChatButton from '@/components/FloatingChatButton/FloatingChatButton';
 import { LocationPermissionPrompt } from '@/components/LocationPermissionPrompt';
 import { MechanicList } from '@/components/MechanicList';
 import { MechanicMarker } from '@/components/MechanicMarker';
 import { StaticUserLocationMarker } from '@/components/StaticUserLocationMarker';
+import { WalkingNavigationButton } from '@/components/WalkingNavigationButton';
+import { WalkingNavigationOverlay } from '@/components/WalkingNavigationOverlay';
 import { Colors } from '@/constants/Colors';
 import { useDirection } from '@/hooks/useDirection';
 import { useLocation } from '@/hooks/useLocation';
 import { useMechanics } from '@/hooks/useMechanics';
+import { useWalkingNavigation } from '@/hooks/useWalkingNavigation';
+import { Location } from '@/types/location';
 import {
     BORDER_RADIUS,
     FONT_SIZES,
@@ -64,6 +68,7 @@ const ExploreScreen = () => {
     const [showRouteModal, setShowRouteModal] = useState(false);
     const [showDestinationPicker, setShowDestinationPicker] = useState(false);
     const [showNavigationGuide, setShowNavigationGuide] = useState(false);
+    const [showWalkingNavigation, setShowWalkingNavigation] = useState(false);
     const [currentStepIndex, setCurrentStepIndex] = useState(0);
     const [userProgress, setUserProgress] = useState(0); // 0-100 percentage
     const lastFetchedLocation = useRef<string | null>(null);
@@ -88,6 +93,17 @@ const ExploreScreen = () => {
         setCurrentRoute,
         setSelectedMechanic
     } = useDirection();
+
+    const {
+        navigationState: walkingNavState,
+        walkingSteps,
+        startNavigation: startWalkingNavigation,
+        stopNavigation: stopWalkingNavigation,
+        updateUserLocation: updateWalkingLocation,
+        skipToNextStep: skipWalkingStep,
+        goToPreviousStep: goToPreviousWalkingStep,
+    } = useWalkingNavigation();
+
 
     // Get user location on mount
     useEffect(() => {
@@ -297,57 +313,23 @@ const ExploreScreen = () => {
                 console.log('ExploreScreen - User location:', location);
                 console.log('ExploreScreen - Selected mechanic:', selectedMechanic);
 
-                const coordinates = getRoutePolylineCoordinates(currentRoute);
+                // Using MapViewDirections now, so just fit to user and mechanic locations
+                const coordinates = [
+                    { latitude: location.latitude, longitude: location.longitude },
+                    { latitude: selectedMechanic.latitude, longitude: selectedMechanic.longitude }
+                ];
                 console.log('ExploreScreen - Route coordinates:', coordinates);
 
-                if (coordinates.length > 0) {
-                    // Validate coordinates are within reasonable bounds
-                    const validCoordinates = coordinates.filter(coord =>
-                        coord.latitude >= -90 && coord.latitude <= 90 &&
-                        coord.longitude >= -180 && coord.longitude <= 180
-                    );
+                console.log('ExploreScreen - Fitting map to user and mechanic locations');
+                console.log('ExploreScreen - User location:', coordinates[0]);
+                console.log('ExploreScreen - Mechanic location:', coordinates[1]);
 
-                    if (validCoordinates.length === 0) {
-                        console.warn('ExploreScreen - No valid route coordinates found, fitting to user and mechanic only');
-                        // Fallback to just user and mechanic locations
-                        mapRef.current.fitToCoordinates([
-                            { latitude: location.latitude, longitude: location.longitude },
-                            { latitude: selectedMechanic.latitude, longitude: selectedMechanic.longitude }
-                        ], {
-                            edgePadding: { top: 50, right: 50, bottom: 50, left: 50 },
-                            animated: true,
-                        });
-                        return;
-                    }
+                mapRef.current.fitToCoordinates(coordinates, {
+                    edgePadding: { top: 100, right: 50, bottom: 100, left: 50 },
+                    animated: true,
+                });
 
-                    // Add user location and mechanic location to the coordinates
-                    const allCoordinates = [
-                        { latitude: location.latitude, longitude: location.longitude },
-                        ...validCoordinates,
-                        { latitude: selectedMechanic.latitude, longitude: selectedMechanic.longitude }
-                    ];
-
-                    console.log('ExploreScreen - Fitting map to', allCoordinates.length, 'coordinates');
-                    console.log('ExploreScreen - First coordinate:', allCoordinates[0]);
-                    console.log('ExploreScreen - Last coordinate:', allCoordinates[allCoordinates.length - 1]);
-
-                    mapRef.current.fitToCoordinates(allCoordinates, {
-                        edgePadding: { top: 50, right: 50, bottom: 50, left: 50 },
-                        animated: true,
-                    });
-
-                    console.log('ExploreScreen - Map fitting completed');
-                } else {
-                    console.warn('ExploreScreen - No route coordinates available, fitting to user and mechanic only');
-                    // Fallback to just user and mechanic locations
-                    mapRef.current.fitToCoordinates([
-                        { latitude: location.latitude, longitude: location.longitude },
-                        { latitude: selectedMechanic.latitude, longitude: selectedMechanic.longitude }
-                    ], {
-                        edgePadding: { top: 50, right: 50, bottom: 50, left: 50 },
-                        animated: true,
-                    });
-                }
+                console.log('ExploreScreen - Map fitting completed');
             } catch (error) {
                 console.error('ExploreScreen - Error fitting map to route:', error);
                 // Fallback to just user and mechanic locations
@@ -443,6 +425,60 @@ const ExploreScreen = () => {
 
     const updateUserProgress = (newProgress: number) => {
         setUserProgress(Math.max(0, Math.min(100, newProgress)));
+    };
+
+    // Walking Navigation Functions
+    const handleStartWalkingNavigation = () => {
+        if (!currentRoute || !selectedMechanic || !location) {
+            Alert.alert('Navigation Error', 'Please select a destination first');
+            return;
+        }
+
+        console.log('ExploreScreen - Starting walking navigation to:', selectedMechanic.shop_name);
+
+        const destinationLocation: Location = {
+            latitude: selectedMechanic.latitude,
+            longitude: selectedMechanic.longitude,
+            latitudeDelta: 0.01,
+            longitudeDelta: 0.01
+        };
+
+        startWalkingNavigation(
+            currentRoute,
+            destinationLocation,
+            location,
+            {
+                onStepCompleted: (stepIndex: number) => {
+                    console.log('ExploreScreen - Walking step completed:', stepIndex);
+                },
+                onRouteCompleted: () => {
+                    console.log('ExploreScreen - Walking navigation completed');
+                    Alert.alert('Navigation Complete', 'You have arrived at your destination!');
+                    setShowWalkingNavigation(false);
+                },
+                onRouteDeviation: (deviationMeters: number) => {
+                    console.log('ExploreScreen - Route deviation:', deviationMeters, 'meters');
+                    if (deviationMeters > 100) {
+                        Alert.alert('Route Deviation', 'You have deviated from the route. Please return to the suggested path.');
+                    }
+                },
+                onLocationUpdate: (newLocation: Location) => {
+                    console.log('ExploreScreen - Walking location update:', newLocation);
+                }
+            }
+        );
+
+        setShowWalkingNavigation(true);
+    };
+
+    const handleStopWalkingNavigation = () => {
+        console.log('ExploreScreen - Stopping walking navigation');
+        stopWalkingNavigation();
+        setShowWalkingNavigation(false);
+    };
+
+    const handleCloseWalkingNavigation = () => {
+        setShowWalkingNavigation(false);
     };
 
     const isLoading = locationLoading || mechanicsLoading;
@@ -573,7 +609,27 @@ const ExploreScreen = () => {
 
                                 {/* Direction Route Polyline */}
                                 {currentRoute && (
-                                    <DirectionPolyline route={currentRoute} />
+                                    <>
+                                        {/* Show detailed walking route when walking navigation is active */}
+                                        {selectedMechanic && location && (
+                                            walkingNavState.isActive ? (
+                                                <WalkingRoutePolyline
+                                                    origin={{ latitude: location.latitude, longitude: location.longitude }}
+                                                    destination={{ latitude: selectedMechanic.latitude, longitude: selectedMechanic.longitude }}
+                                                    strokeColor="#007AFF"
+                                                    strokeWidth={6}
+                                                />
+                                            ) : (
+                                                <DirectionPolyline
+                                                    origin={{ latitude: location.latitude, longitude: location.longitude }}
+                                                    destination={{ latitude: selectedMechanic.latitude, longitude: selectedMechanic.longitude }}
+                                                    mode="DRIVING"
+                                                    strokeColor="#007AFF"
+                                                    strokeWidth={8}
+                                                />
+                                            )
+                                        )}
+                                    </>
                                 )}
                             </MapView>
 
@@ -917,6 +973,15 @@ const ExploreScreen = () => {
                                             <Text style={styles.navButtonText}>Next →</Text>
                                         </TouchableOpacity>
                                     </View>
+
+                                    {/* Walking Navigation Button */}
+                                    <View style={styles.walkingNavContainer}>
+                                        <WalkingNavigationButton
+                                            onPress={handleStartWalkingNavigation}
+                                            disabled={!currentRoute || !selectedMechanic}
+                                            isActive={walkingNavState.isActive}
+                                        />
+                                    </View>
                                 </View>
                             )}
 
@@ -1011,6 +1076,17 @@ const ExploreScreen = () => {
                     </View>
                 </View>
             </Modal>
+
+            {/* Walking Navigation Overlay */}
+            <WalkingNavigationOverlay
+                visible={showWalkingNavigation}
+                navigationState={walkingNavState}
+                walkingSteps={walkingSteps}
+                onClose={handleCloseWalkingNavigation}
+                onSkipStep={skipWalkingStep}
+                onPreviousStep={goToPreviousWalkingStep}
+                onStopNavigation={handleStopWalkingNavigation}
+            />
         </SafeAreaView >
     );
 };
@@ -1639,6 +1715,10 @@ const styles = StyleSheet.create({
         fontSize: FONT_SIZES.M,
         color: '#fff',
         fontWeight: '600',
+    },
+    walkingNavContainer: {
+        alignItems: 'center',
+        marginTop: SPACING.M,
     },
     // Navigation Overlay Styles
     navigationOverlay: {
